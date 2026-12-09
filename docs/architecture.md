@@ -1,0 +1,48 @@
+# DevMind Architecture
+
+## Overview
+
+DevMind is a monorepo with independently runnable apps and services.
+Each one owns its own tooling and dependencies; there is no root build
+orchestrator yet.
+
+```
+Browser ──► apps/web (Next.js, :3000) ──HTTP/JSON──► services/api (FastAPI, :8000)
+```
+
+| Path           | Stack                                   | Responsibility                    |
+|----------------|-----------------------------------------|-----------------------------------|
+| `apps/web`     | Next.js, React, TypeScript, Tailwind CSS | User interface                    |
+| `services/api` | Python, FastAPI, uv                     | HTTP API, business logic          |
+| `docs`         | Markdown                                | Architecture and decision records |
+
+## Conventions
+
+- **Configuration** comes from environment variables only. The root
+  `.env.example` documents every variable; each app keeps its own local env
+  file.
+- **Frontend → backend**: the browser calls the API at `NEXT_PUBLIC_API_URL`.
+  The API allows browser origins listed in `CORS_ORIGINS`.
+- **Backend layout** (planned):
+  - `app/main.py`: `create_app()` factory
+  - `app/core/config.py`: settings, all loaded in one place
+  - `app/api/routes/`: one module per route group
+  - `app/integrations/`: external systems (added later)
+- **Health**: `GET /health` is liveness only and has no dependencies.
+  Dependency checks will go on a separate readiness endpoint
+  (`/health/ready`).
+
+## Planned integrations (not on Day 1)
+
+Each integration will be a module under `services/api/app/integrations/`
+behind a small interface, injected with FastAPI `Depends`, and configured
+through new settings fields. Existing routes won't need to change.
+
+| Integration              | Purpose                          |
+|--------------------------|----------------------------------|
+| LLM providers            | Model access behind one adapter  |
+| Agent engine             | May become `services/agent-engine` |
+| Elasticsearch            | Search / retrieval               |
+| Redis                    | Caching, queues, rate limiting   |
+| Firebase                 | Authentication                   |
+| Stripe                   | Billing                          |
