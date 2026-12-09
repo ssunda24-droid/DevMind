@@ -7,9 +7,10 @@ case-insensitively, e.g. `app_env` <- `APP_ENV`.
 
 from functools import lru_cache
 from importlib.metadata import version
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import field_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 Environment = Literal["development", "test", "production"]
 
@@ -26,6 +27,18 @@ class Settings(BaseSettings):
     # Read from pyproject.toml so the version is defined in exactly one place.
     app_version: str = version("devmind-api")
     app_env: Environment = "development"
+
+    # Websites (browser origins) allowed to call this API.
+    # In .env, write them comma-separated:
+    #   CORS_ORIGINS=http://localhost:3000,https://devmind.example.com
+    cors_origins: Annotated[list[str], NoDecode] = ["http://localhost:3000"]
+
+    @field_validator("cors_origins", mode="before")
+    @classmethod
+    def split_comma_separated(cls, value: object) -> object:
+        if isinstance(value, str):
+            return [origin.strip() for origin in value.split(",") if origin.strip()]
+        return value
 
 
 @lru_cache
