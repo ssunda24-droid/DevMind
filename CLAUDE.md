@@ -1,0 +1,46 @@
+# DevMind
+
+Monorepo: Next.js web app (`apps/web`) + Python FastAPI backend (`services/api`).
+Design notes: `docs/architecture.md`.
+
+## Commands
+
+Backend (run from `services/api`):
+- Install: `uv sync`
+- Run: `uv run uvicorn devmind_api.main:app --reload` (port 8000)
+- Test: `uv run pytest`
+- Lint/format: `uv run ruff check src tests` and `uv run ruff format src tests`
+
+Frontend (run from `apps/web`):
+- Install: `npm install`
+- Run: `npm run dev` (port 3000)
+- Lint / types / build: `npm run lint`, `npm run typecheck`, `npm run build`
+  (`typecheck` runs `next typegen` first: types like `LayoutProps` are generated)
+
+CI (`.github/workflows/ci.yml`) runs all of the above checks on every push and PR.
+
+## Backend conventions
+
+- Package lives in `services/api/src/devmind_api/` (src layout, installed by uv).
+- `main.py` only assembles the app in `create_app(settings=None)`; routes live in
+  `api/routes/<area>.py` as an `APIRouter` named `router`.
+- All configuration goes through `core/config.py` (`Settings`, pydantic-settings).
+  Routes get it with `Depends(get_settings)`; never read `os.environ` directly.
+- `GET /health` is liveness only: it must not call databases or other services.
+- Tests use the `client` and `settings` fixtures in `tests/conftest.py`; tests must
+  not read a local `.env` (pass `_env_file=None`).
+
+## Frontend conventions
+
+- Next.js 16 App Router; read `apps/web/AGENTS.md` before writing Next.js code
+  (this version differs from older Next.js; docs are in `node_modules/next/dist/docs/`).
+- All API calls go through `src/lib/api.ts`; its types mirror the backend's
+  Pydantic response models.
+- Browser-exposed config must use the `NEXT_PUBLIC_` prefix.
+
+## Rules
+
+- Never commit secrets. Real values go in `.env` / `.env.local` (git-ignored);
+  document every variable with a placeholder in the root `.env.example`.
+- Not integrated yet (don't add without agreement): Firebase, Elasticsearch,
+  Redis, Stripe, LLM providers.

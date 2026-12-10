@@ -64,12 +64,18 @@ npm run dev                                      # http://localhost:3000
 The home page calls the API's `/health` endpoint and shows **API connected ✅**
 or **API not reachable ❌**.
 
-Lint and production build:
+Lint, type check and production build:
 
 ```bash
 npm run lint
+npm run typecheck
 npm run build
 ```
+
+### Continuous integration
+
+GitHub Actions (`.github/workflows/ci.yml`) runs the backend and frontend
+checks above on every push to `main` and on every pull request.
 
 ## Roadmap
 
