@@ -24,10 +24,9 @@ For design details and planned integrations, see [docs/architecture.md](docs/arc
 
 ## Getting started
 
-> Day 1 status: the project structure is in place. The setup steps for the
-> web app and the API will be added here as each part is implemented.
+### Environment (optional)
 
-### Environment
+The defaults work for local development. To change them:
 
 ```bash
 cp .env.example services/api/.env        # keep the services/api section
@@ -36,17 +35,47 @@ cp .env.example apps/web/.env.local      # keep the apps/web section
 
 ### Backend (services/api)
 
-_Coming next._
+```bash
+cd services/api
+uv sync                                          # install dependencies
+uv run uvicorn devmind_api.main:app --reload     # http://localhost:8000
+```
+
+- Health check: http://localhost:8000/health
+- Interactive API docs: http://localhost:8000/docs
+
+Tests and lint:
+
+```bash
+uv run pytest
+uv run ruff check src tests
+```
 
 ### Frontend (apps/web)
 
-_Coming next._
+In a second terminal:
+
+```bash
+cd apps/web
+npm install
+npm run dev                                      # http://localhost:3000
+```
+
+The home page calls the API's `/health` endpoint and shows **API connected ✅**
+or **API not reachable ❌**.
+
+Lint and production build:
+
+```bash
+npm run lint
+npm run build
+```
 
 ## Roadmap
 
 - [x] Project structure
-- [ ] FastAPI app with `GET /health`
-- [ ] Backend tests
-- [ ] Next.js app
-- [ ] Frontend ↔ backend connectivity
+- [x] FastAPI app with `GET /health`
+- [x] Backend tests
+- [x] Next.js app
+- [x] Frontend ↔ backend connectivity
 - [ ] Integrations: LLM providers, agent engine, Elasticsearch, Redis, Firebase, Stripe
