@@ -3,6 +3,7 @@
 The rest of the app only knows about the names in this file, never about Groq.
 """
 
+from collections.abc import AsyncIterator
 from typing import Literal, Protocol
 
 from pydantic import BaseModel, Field
@@ -16,8 +17,14 @@ class ChatMessage(BaseModel):
 
 
 class LLMProvider(Protocol):
-    async def reply(self, system_prompt: str, messages: list[ChatMessage]) -> str:
-        """Return the AI's answer to the conversation, or raise LLMError."""
+    def stream_reply(
+        self, system_prompt: str, messages: list[ChatMessage]
+    ) -> AsyncIterator[str]:
+        """Yield the AI's answer in small pieces, as it is written.
+
+        Yields at least one piece, or raises LLMError. LLMError can also happen
+        partway through, after some pieces have already been yielded.
+        """
         ...
 
 

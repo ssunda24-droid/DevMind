@@ -2,7 +2,7 @@
 
 import { type FormEvent, useState } from "react";
 
-import { type ChatMessage, sendChat } from "@/lib/api";
+import { type ChatMessage, streamChat } from "@/lib/api";
 
 export default function Chat() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -25,10 +25,14 @@ export default function Chat() {
     setSending(true);
 
     try {
-      const reply = await sendChat(conversation);
-      setMessages([...conversation, { role: "assistant", content: reply }]);
+      let reply = "";
+      await streamChat(conversation, (text) => {
+        reply += text;
+        setMessages([...conversation, { role: "assistant", content: reply }]);
+      });
     } catch (error) {
-      // Put the text back in the box so nothing the user typed is lost.
+      // Remove the unfinished exchange, and put the user's text back in the box
+      // so it is not lost.
       setMessages(messages);
       setDraft(text);
       setError(error instanceof Error ? error.message : String(error));
@@ -44,7 +48,11 @@ export default function Chat() {
 
   return (
     <section className="flex w-full max-w-2xl flex-1 flex-col gap-4">
-      <div aria-live="polite" className="flex flex-1 flex-col gap-3">
+      <div
+        aria-live="polite"
+        aria-busy={sending}
+        className="flex flex-1 flex-col gap-3"
+      >
         {messages.length === 0 && (
           <p className="m-auto text-zinc-500">Ask DevMind anything.</p>
         )}
@@ -60,7 +68,9 @@ export default function Chat() {
             {message.content}
           </p>
         ))}
-        {sending && <p className="text-zinc-500">Thinking…</p>}
+        {sending && messages.at(-1)?.role === "user" && (
+          <p className="text-zinc-500">Thinking…</p>
+        )}
       </div>
 
       {error && (

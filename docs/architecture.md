@@ -34,7 +34,9 @@ Browser ──► apps/web (Next.js, :3000) ──HTTP/JSON──► services/ap
 
 ## AI chat
 
-`POST /chat` takes the recent conversation and returns `{"reply": "..."}`.
+`POST /chat` takes the recent conversation and streams the reply as one JSON
+object per line: many `text` events, then `done` (or `error` if it breaks
+partway). Failures before any text use a normal error status (429, 413, 502).
 The server stores nothing: the browser sends the history each time.
 
 The route depends only on the `LLMProvider` protocol in
