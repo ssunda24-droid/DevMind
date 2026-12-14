@@ -44,6 +44,14 @@ uv run uvicorn devmind_api.main:app --reload     # http://localhost:8000
 - Health check: http://localhost:8000/health
 - Interactive API docs: http://localhost:8000/docs
 
+To chat with a real AI instead of the built-in fake one, add these lines to
+`services/api/.env` and restart the API:
+
+```bash
+LLM_PROVIDER=groq
+GROQ_API_KEY=your-key                            # from https://console.groq.com
+```
+
 Tests and lint:
 
 ```bash
@@ -62,7 +70,7 @@ npm run dev                                      # http://localhost:3000
 ```
 
 The home page calls the API's `/health` endpoint and shows **API connected ✅**
-or **API not reachable ❌**.
+or **API not reachable ❌**. The chat is at http://localhost:3000/chat.
 
 Lint, type check and production build:
 
@@ -84,4 +92,5 @@ checks above on every push to `main` and on every pull request.
 - [x] Backend tests
 - [x] Next.js app
 - [x] Frontend ↔ backend connectivity
-- [ ] Integrations: LLM providers, agent engine, Elasticsearch, Redis, Firebase, Stripe
+- [x] AI chat (fake and Groq providers)
+- [ ] Integrations: agent engine, Elasticsearch, Redis, Firebase, Stripe

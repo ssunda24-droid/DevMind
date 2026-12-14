@@ -9,7 +9,14 @@ from devmind_api.core.config import Settings
 @pytest.fixture(autouse=True)
 def clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
     # Start every test here with none of our variables set, whatever your shell has.
-    for name in ("APP_NAME", "APP_ENV", "CORS_ORIGINS"):
+    for name in (
+        "APP_NAME",
+        "APP_ENV",
+        "CORS_ORIGINS",
+        "LLM_PROVIDER",
+        "GROQ_API_KEY",
+        "GROQ_MODEL",
+    ):
         monkeypatch.delenv(name, raising=False)
 
 
@@ -19,6 +26,7 @@ def test_defaults() -> None:
     assert settings.app_name == "devmind-api"
     assert settings.app_env == "development"
     assert settings.cors_origins == ["http://localhost:3000"]
+    assert settings.llm_provider == "fake"
 
 
 def test_env_var_overrides_default(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -45,3 +53,23 @@ def test_cors_origins_parsed_from_comma_separated_string(
         "http://localhost:3000",
         "https://devmind.example.com",
     ]
+
+
+@pytest.mark.parametrize("key", [None, ""])
+def test_groq_without_key_is_rejected(
+    monkeypatch: pytest.MonkeyPatch, key: str | None
+) -> None:
+    monkeypatch.setenv("LLM_PROVIDER", "groq")
+    if key is not None:
+        monkeypatch.setenv("GROQ_API_KEY", key)
+
+    with pytest.raises(ValidationError, match="GROQ_API_KEY"):
+        Settings(_env_file=None)
+
+
+def test_api_key_is_hidden_when_settings_are_printed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("GROQ_API_KEY", "super-secret")
+
+    assert "super-secret" not in repr(Settings(_env_file=None))

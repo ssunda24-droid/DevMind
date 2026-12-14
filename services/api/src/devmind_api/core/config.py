@@ -7,9 +7,9 @@ case-insensitively, e.g. `app_env` <- `APP_ENV`.
 
 from functools import lru_cache
 from importlib.metadata import version
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 
-from pydantic import field_validator
+from pydantic import SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 Environment = Literal["development", "test", "production"]
@@ -33,12 +33,26 @@ class Settings(BaseSettings):
     #   CORS_ORIGINS=http://localhost:3000,https://devmind.example.com
     cors_origins: Annotated[list[str], NoDecode] = ["http://localhost:3000"]
 
+    # Which AI answers chat messages. "fake" is free and needs no key.
+    llm_provider: Literal["fake", "groq"] = "fake"
+    # SecretStr shows up as ********** if settings are ever printed or logged.
+    groq_api_key: SecretStr | None = None
+    groq_model: str = "openai/gpt-oss-120b"
+
     @field_validator("cors_origins", mode="before")
     @classmethod
     def split_comma_separated(cls, value: object) -> object:
         if isinstance(value, str):
             return [origin.strip() for origin in value.split(",") if origin.strip()]
         return value
+
+    @model_validator(mode="after")
+    def require_key_for_groq(self) -> Self:
+        if self.llm_provider == "groq" and not (
+            self.groq_api_key and self.groq_api_key.get_secret_value()
+        ):
+            raise ValueError("LLM_PROVIDER=groq needs GROQ_API_KEY to be set")
+        return self
 
 
 @lru_cache

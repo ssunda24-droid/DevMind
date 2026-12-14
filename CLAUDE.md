@@ -27,6 +27,9 @@ CI (`.github/workflows/ci.yml`) runs all of the above checks on every push and P
 - All configuration goes through `core/config.py` (`Settings`, pydantic-settings).
   Routes get it with `Depends(get_settings)`; never read `os.environ` directly.
 - `GET /health` is liveness only: it must not call databases or other services.
+- AI providers live in `integrations/llm/` behind the `LLMProvider` protocol
+  (`base.py`); `factory.py` picks one from `LLM_PROVIDER` (`fake` or `groq`).
+  Tests must never call a real provider.
 - Tests use the `client` and `settings` fixtures in `tests/conftest.py`; tests must
   not read a local `.env` (pass `_env_file=None`).
 
@@ -43,4 +46,4 @@ CI (`.github/workflows/ci.yml`) runs all of the above checks on every push and P
 - Never commit secrets. Real values go in `.env` / `.env.local` (git-ignored);
   document every variable with a placeholder in the root `.env.example`.
 - Not integrated yet (don't add without agreement): Firebase, Elasticsearch,
-  Redis, Stripe, LLM providers.
+  Redis, Stripe, LLM providers other than Groq.

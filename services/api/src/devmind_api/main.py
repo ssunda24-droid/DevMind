@@ -3,7 +3,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from devmind_api.api.routes import health
+from devmind_api.api.routes import chat, health
 from devmind_api.core.config import Settings, get_settings
 
 
@@ -24,6 +24,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
 
     app.include_router(health.router)
+    app.include_router(chat.router)
     return app
 
 

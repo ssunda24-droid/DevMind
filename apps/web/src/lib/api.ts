@@ -19,3 +19,36 @@ export async function getHealth(signal?: AbortSignal): Promise<HealthResponse> {
   }
   return response.json();
 }
+
+// Mirrors ChatMessage in services/api/src/devmind_api/integrations/llm/base.py
+export type ChatMessage = {
+  role: "user" | "assistant";
+  content: string;
+};
+
+// The AI only sees what we send, so we include recent messages every time.
+// An odd number makes the list start and end with a message from the user.
+const MAX_MESSAGES_SENT = 11;
+
+export async function sendChat(messages: ChatMessage[]): Promise<string> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_URL}/chat`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ messages: messages.slice(-MAX_MESSAGES_SENT) }),
+    });
+  } catch {
+    throw new Error("Could not reach the API. Is it running?");
+  }
+
+  const body = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new Error(
+      typeof body?.detail === "string"
+        ? body.detail
+        : `The API responded with status ${response.status}`,
+    );
+  }
+  return body.reply;
+}

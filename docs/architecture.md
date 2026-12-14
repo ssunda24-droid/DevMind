@@ -32,7 +32,19 @@ Browser ──► apps/web (Next.js, :3000) ──HTTP/JSON──► services/ap
   Dependency checks will go on a separate readiness endpoint
   (`/health/ready`).
 
-## Planned integrations (not on Day 1)
+## AI chat
+
+`POST /chat` takes the recent conversation and returns `{"reply": "..."}`.
+The server stores nothing: the browser sends the history each time.
+
+The route depends only on the `LLMProvider` protocol in
+`app/integrations/llm/base.py`. `factory.py` picks the provider from
+`LLM_PROVIDER`: `fake` (default, offline) or `groq`.
+
+There is no login or per-user limit yet, so add both before deploying
+publicly; otherwise anyone could use up the AI quota.
+
+## Planned integrations
 
 Each integration will be a module under `services/api/app/integrations/`
 behind a small interface, injected with FastAPI `Depends`, and configured
@@ -40,7 +52,6 @@ through new settings fields. Existing routes won't need to change.
 
 | Integration              | Purpose                          |
 |--------------------------|----------------------------------|
-| LLM providers            | Model access behind one adapter  |
 | Agent engine             | May become `services/agent-engine` |
 | Elasticsearch            | Search / retrieval               |
 | Redis                    | Caching, queues, rate limiting   |

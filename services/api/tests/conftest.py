@@ -20,6 +20,7 @@ def settings() -> Settings:
         _env_file=None,
         app_env="test",
         cors_origins=["http://localhost:3000"],
+        llm_provider="fake",  # tests must never call a real AI
     )
 
 
