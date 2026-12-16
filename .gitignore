@@ -27,3 +27,7 @@ __pycache__/
 htmlcov/
 dist/
 build/
+
+# --- Local databases (services/api/devmind.db) ---
+*.db
+*.db-journal

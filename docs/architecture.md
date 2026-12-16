@@ -34,17 +34,29 @@ Browser ──► apps/web (Next.js, :3000) ──HTTP/JSON──► services/ap
 
 ## AI chat
 
-`POST /chat` takes the recent conversation and streams the reply as one JSON
-object per line: many `text` events, then `done` (or `error` if it breaks
-partway). Failures before any text use a normal error status (429, 413, 502).
-The server stores nothing: the browser sends the history each time.
+`POST /chat` takes `{conversation_id, content}` (no id starts a new chat) and
+streams the reply as one JSON object per line: many `text` events, then
+`done` with the conversation's id (or `error` if it breaks partway). Failures
+before any text use a normal error status (429, 413, 502).
+
+The server owns the history: it loads the last 10 messages from the database
+for the AI, and saves the question and answer together only once the answer is
+complete, so a failed reply saves nothing.
 
 The route depends only on the `LLMProvider` protocol in
 `app/integrations/llm/base.py`. `factory.py` picks the provider from
 `LLM_PROVIDER`: `fake` (default, offline) or `groq`.
 
-There is no login or per-user limit yet, so add both before deploying
-publicly; otherwise anyone could use up the AI quota.
+## Saved conversations
+
+Tables `conversations` and `messages` (SQLAlchemy, async), stored in SQLite
+(`DATABASE_URL`). `GET /conversations` lists them, most recently used first;
+`GET /conversations/{id}` returns the messages; `DELETE /conversations/{id}`
+removes one. Switching to PostgreSQL is mostly a `DATABASE_URL` change plus a
+driver, but schema changes will need migrations (e.g. Alembic) first.
+
+There is no login or per-user limit yet: everyone sees every chat, and anyone
+could use up the AI quota. Add both before deploying publicly.
 
 ## Planned integrations
 

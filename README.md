@@ -71,6 +71,7 @@ npm run dev                                      # http://localhost:3000
 
 The home page calls the API's `/health` endpoint and shows **API connected ✅**
 or **API not reachable ❌**. The chat is at http://localhost:3000/chat.
+Chats are saved in `services/api/devmind.db`; delete that file to start fresh.
 
 Lint, type check and production build:
 
@@ -93,4 +94,5 @@ checks above on every push to `main` and on every pull request.
 - [x] Next.js app
 - [x] Frontend ↔ backend connectivity
 - [x] AI chat (fake and Groq providers)
+- [x] Saved conversations (SQLite)
 - [ ] Integrations: agent engine, Elasticsearch, Redis, Firebase, Stripe

@@ -26,36 +26,20 @@ export type ChatMessage = {
   content: string;
 };
 
-// The AI only sees what we send, so we include recent messages every time.
-// An odd number makes the list start and end with a message from the user.
-const MAX_MESSAGES_SENT = 11;
+// Mirror the models in services/api/src/devmind_api/api/routes/conversations.py
+export type ConversationSummary = { id: number; title: string };
+export type Conversation = ConversationSummary & { messages: ChatMessage[] };
 
-// Mirrors the events described in services/api/src/devmind_api/api/routes/chat.py
-type ChatEvent =
-  | { type: "text"; text: string }
-  | { type: "done" }
-  | { type: "error"; message: string };
-
-const CUT_OFF = "The reply was cut off. Please try again.";
-
-// Sends the conversation and calls onText with each piece of the reply as it
-// arrives. Finishes when the reply is complete; throws if anything goes wrong.
-export async function streamChat(
-  messages: ChatMessage[],
-  onText: (text: string) => void,
-): Promise<void> {
+// Calls the API and returns the response, or throws an Error with a message
+// that is fine to show to the user.
+async function callApi(path: string, init?: RequestInit): Promise<Response> {
   let response: Response;
   try {
-    response = await fetch(`${API_URL}/chat`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ messages: messages.slice(-MAX_MESSAGES_SENT) }),
-    });
+    response = await fetch(`${API_URL}${path}`, init);
   } catch {
     throw new Error("Could not reach the API. Is it running?");
   }
-
-  if (!response.ok || !response.body) {
+  if (!response.ok) {
     const body = await response.json().catch(() => null);
     throw new Error(
       typeof body?.detail === "string"
@@ -63,6 +47,43 @@ export async function streamChat(
         : `The API responded with status ${response.status}`,
     );
   }
+  return response;
+}
+
+export async function listConversations(): Promise<ConversationSummary[]> {
+  return (await callApi("/conversations")).json();
+}
+
+export async function getConversation(id: number): Promise<Conversation> {
+  return (await callApi(`/conversations/${id}`)).json();
+}
+
+export async function deleteConversation(id: number): Promise<void> {
+  await callApi(`/conversations/${id}`, { method: "DELETE" });
+}
+
+// Mirrors the events described in services/api/src/devmind_api/api/routes/chat.py
+type ChatEvent =
+  | { type: "text"; text: string }
+  | { type: "done"; conversation_id: number }
+  | { type: "error"; message: string };
+
+const CUT_OFF = "The reply was cut off. Please try again.";
+
+// Adds a message to a conversation (or starts a new one when conversationId is
+// null) and calls onText with each piece of the reply as it arrives.
+// Returns the conversation's id once the reply is complete and saved.
+export async function streamChat(
+  conversationId: number | null,
+  content: string,
+  onText: (text: string) => void,
+): Promise<number> {
+  const response = await callApi("/chat", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ conversation_id: conversationId, content }),
+  });
+  if (!response.body) throw new Error(CUT_OFF);
 
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
@@ -82,7 +103,7 @@ export async function streamChat(
 
     for (const line of lines) {
       const event: ChatEvent = JSON.parse(line);
-      if (event.type === "done") return;
+      if (event.type === "done") return event.conversation_id;
       if (event.type === "error") throw new Error(event.message);
       onText(event.text);
     }

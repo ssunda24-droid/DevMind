@@ -5,6 +5,7 @@ one just by having a parameter with the fixture's name.
 """
 
 from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -14,13 +15,15 @@ from devmind_api.main import create_app
 
 
 @pytest.fixture
-def settings() -> Settings:
+def settings(tmp_path: Path) -> Settings:
     # Fixed, known settings so tests never depend on your machine's .env file.
     return Settings(
         _env_file=None,
         app_env="test",
         cors_origins=["http://localhost:3000"],
         llm_provider="fake",  # tests must never call a real AI
+        # A brand-new database file in a temporary folder for every test.
+        database_url=f"sqlite+aiosqlite:///{tmp_path / 'test.db'}",
     )
 
 

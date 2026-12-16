@@ -39,6 +39,11 @@ class Settings(BaseSettings):
     groq_api_key: SecretStr | None = None
     groq_model: str = "openai/gpt-oss-120b"
 
+    # Where chats are saved. The default is a file next to where the API starts
+    # (services/api/devmind.db). PostgreSQL would look like
+    # postgresql+asyncpg://user:password@host/devmind
+    database_url: str = "sqlite+aiosqlite:///./devmind.db"
+
     @field_validator("cors_origins", mode="before")
     @classmethod
     def split_comma_separated(cls, value: object) -> object:

@@ -30,8 +30,14 @@ CI (`.github/workflows/ci.yml`) runs all of the above checks on every push and P
 - AI providers live in `integrations/llm/` behind the `LLMProvider` protocol
   (`base.py`); `factory.py` picks one from `LLM_PROVIDER` (`fake` or `groq`).
   Tests must never call a real provider.
+- Chats are saved with SQLAlchemy (async) in `db/`: `database.py` (sessions,
+  `SessionDep`), `models.py` (tables). The database is chosen by `DATABASE_URL`
+  (SQLite file `services/api/devmind.db` locally). Tables are created at startup
+  with `create_all`, which never alters existing tables: changing a column needs
+  a migration (not set up yet) or deleting the local `devmind.db`.
 - Tests use the `client` and `settings` fixtures in `tests/conftest.py`; tests must
-  not read a local `.env` (pass `_env_file=None`).
+  not read a local `.env` (pass `_env_file=None`). Each test gets its own
+  temporary database.
 
 ## Frontend conventions
 

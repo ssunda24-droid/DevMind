@@ -6,14 +6,14 @@ The rest of the app only knows about the names in this file, never about Groq.
 from collections.abc import AsyncIterator
 from typing import Literal, Protocol
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 
 class ChatMessage(BaseModel):
     # "system" is deliberately not allowed: the AI's instructions are set by our
-    # server, so a browser must not be able to send its own.
+    # server, never by stored or user-provided messages.
     role: Literal["user", "assistant"]
-    content: str = Field(min_length=1, max_length=16_000)
+    content: str
 
 
 class LLMProvider(Protocol):

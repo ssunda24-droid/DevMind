@@ -16,6 +16,7 @@ def clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
         "LLM_PROVIDER",
         "GROQ_API_KEY",
         "GROQ_MODEL",
+        "DATABASE_URL",
     ):
         monkeypatch.delenv(name, raising=False)
 
