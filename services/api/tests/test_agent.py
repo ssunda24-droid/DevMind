@@ -5,6 +5,7 @@ import asyncio
 import pytest
 
 from devmind_api.agents.loop import (
+    REPEATED,
     TRIMMED,
     AllowanceUsedUp,
     Cite,
@@ -19,6 +20,7 @@ from devmind_api.integrations.llm.base import (
     ChatMessage,
     LLMRateLimitError,
     LLMToolCallError,
+    ToolCall,
     ToolCallsMessage,
     ToolResultMessage,
 )
@@ -233,6 +235,33 @@ def test_gives_up_after_three_waits() -> None:
 
     with pytest.raises(LLMRateLimitError):
         run(ScriptedProvider(busy, busy, busy, busy, ["never reached"]))
+
+
+def test_repeating_the_same_call_gets_a_reminder() -> None:
+    read = '{"repo": "owner/repo", "path": "README.md"}'
+    same_read_reordered = '{"path": "README.md",  "repo": "owner/repo"}'
+    provider = ScriptedProvider(
+        [ToolCall(id="c1", name="read_file", arguments=read)],
+        [ToolCall(id="c2", name="read_file", arguments=same_read_reordered)],
+        [
+            call(
+                "read_file",
+                call_id="c3",
+                repo="owner/repo",
+                path="README.md",
+                start_line=81,
+            )
+        ],
+        ["Done."],
+    )
+
+    run(provider)
+
+    sent, _ = provider.received[-1]
+    results = [m.content for m in sent if isinstance(m, ToolResultMessage)]
+    assert not results[0].endswith(REPEATED)  # (trimmed by now, anyway)
+    assert results[1].endswith(REPEATED)  # same call again: reminded
+    assert not results[2].endswith(REPEATED)  # a new part: no reminder
 
 
 def test_waits_and_retries_when_the_ai_is_busy() -> None:

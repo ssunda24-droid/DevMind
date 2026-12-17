@@ -30,7 +30,7 @@ from devmind_api.agents.loop import (
     TextPiece,
     run_agent,
 )
-from devmind_api.agents.sources import Source, add_source
+from devmind_api.agents.sources import Source, add_source, earlier_reading_note
 from devmind_api.agents.tools import Tool, get_tools
 from devmind_api.core.auth import CurrentUserDep
 from devmind_api.core.config import Settings, get_settings
@@ -58,10 +58,14 @@ SYSTEM_PROMPT = (
     "You can explore public GitHub repositories with tools. Use them when a "
     "question is about a specific repository's code: use search_code (if you "
     "have it) to find where a name is used or defined, or list_files to see the "
-    "layout, then read only the files you need. The files you read are listed under your answer as sources "
-    "automatically, so don't add a list of them yourself. If a tool "
-    "returns an error, adjust and try again. For general programming "
-    "questions, answer directly without tools."
+    "layout, then read only the files you need. A long file is read in parts: "
+    "to see more, use the next start_line, or `find` with the text you want. "
+    "The files you read are listed under your answer automatically, so don't "
+    "add a list of them yourself. If a tool returns an error, adjust and try "
+    "again. For general programming questions, answer directly without tools.\n\n"
+    "About a repository's code, only state what you saw in tool results. If "
+    "you didn't find something, say so plainly; never fill gaps from memory or "
+    "guess what the code probably contains."
 )
 
 # How many earlier messages the AI sees. Even, so it starts with a user message.
@@ -95,7 +99,8 @@ def to_line(**event: object) -> str:
 
 async def load_history(
     sessionmaker: SessionMaker, conversation_id: int, user: CurrentUser
-) -> list[ChatMessage]:
+) -> tuple[list[ChatMessage], list[Source]]:
+    """The latest messages, and the files the agent read for those answers."""
     async with sessionmaker() as session:
         conversation = await session.get(Conversation, conversation_id)
         if conversation is None or conversation.owner_id != user.id:
@@ -106,10 +111,12 @@ async def load_history(
             .order_by(Message.id.desc())
             .limit(MAX_HISTORY)
         )
-        return [
-            ChatMessage(role=m.role, content=m.content)
-            for m in reversed(newest_first.all())
-        ]
+        rows = list(reversed(newest_first.all()))
+    sources: list[Source] = []
+    for row in rows:
+        for saved in row.sources or []:
+            add_source(sources, Source.model_validate(saved))
+    return [ChatMessage(role=m.role, content=m.content) for m in rows], sources
 
 
 async def save_exchange(
@@ -210,10 +217,10 @@ async def chat(
     settings: Annotated[Settings, Depends(get_settings)],
     tools: Annotated[list[Tool], Depends(get_tools)],
 ) -> StreamingResponse:
-    history = (
+    history, earlier_sources = (
         await load_history(sessionmaker, request.conversation_id, user)
         if request.conversation_id is not None
-        else []
+        else ([], [])
     )
 
     # Count this message against the person's daily allowance before using the
@@ -235,7 +242,7 @@ async def chat(
     question = ChatMessage(role="user", content=request.content)
     events = run_agent(
         provider,
-        SYSTEM_PROMPT,
+        SYSTEM_PROMPT + earlier_reading_note(earlier_sources),
         [*history, question],
         tools,
         settings.agent_max_steps,

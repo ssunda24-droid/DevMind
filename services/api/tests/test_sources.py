@@ -49,3 +49,15 @@ def test_link_opens_the_lines_on_github() -> None:
     assert part("docs/my file#1.md", 5, 9).url == (
         "https://github.com/o/r/blob/HEAD/docs/my%20file%231.md?plain=1#L5-L9"
     )
+
+
+def test_note_for_follow_ups_lists_the_newest_ten_files() -> None:
+    from devmind_api.agents.sources import earlier_reading_note
+
+    assert earlier_reading_note([]) == ""
+    note = earlier_reading_note([part(f"f{n}.py", 1, 5) for n in range(12)])
+    assert "f0.py" not in note and "f1.py" not in note
+    listed = [line for line in note.splitlines() if line.startswith("- ")]
+    assert listed[0] == "- o/r: f2.py lines 1-5"
+    assert listed[-1] == "- o/r: f11.py lines 1-5"
+    assert len(listed) == 10

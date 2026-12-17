@@ -229,3 +229,31 @@ def test_answers_cite_the_files_the_agent_read(client: TestClient) -> None:
     saved = client.get(f"/conversations/{done['conversation_id']}").json()
     assert saved["messages"][-1]["sources"] == [readme]  # still there later
     assert saved["messages"][0]["sources"] == []  # the question has none
+
+
+def test_follow_ups_are_told_which_files_were_read_before(client: TestClient) -> None:
+    from devmind_api.agents.tools import get_tools, github_tools
+    from devmind_api.integrations.github import GitHubClient
+    from tests.scripted import ScriptedProvider, call, fake_github
+
+    provider = ScriptedProvider(
+        [call("read_file", repo="owner/repo", path="README.md")],
+        ["The README lists lines."],
+        ["Follow-up answer."],
+        ["Another chat."],
+    )
+    app = client.app
+    assert isinstance(app, FastAPI)
+    app.dependency_overrides[get_llm_provider] = lambda: provider
+    app.dependency_overrides[get_tools] = lambda: github_tools(
+        GitHubClient(transport=fake_github())
+    )
+
+    first = events(chat(client, "What's in owner/repo's README?"))[-1]
+    assert "Files you read" not in provider.system_prompts[0]  # nothing yet
+
+    events(chat(client, "And what's after that?", first["conversation_id"]))
+    assert provider.system_prompts[2].endswith("\n- owner/repo: README.md lines 1-80")
+
+    events(chat(client, "Unrelated new chat"))  # other chats don't get the note
+    assert "Files you read" not in provider.system_prompts[3]

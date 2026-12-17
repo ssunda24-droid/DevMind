@@ -8,6 +8,7 @@ The AI never runs anything itself; it only asks, and this code decides.
 """
 
 import asyncio
+import json
 import math
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
@@ -44,7 +45,13 @@ TRIMMED = (
 )
 LAST_STEP = (
     "(Note from DevMind, not the user: you can't use tools any more. Answer now "
-    "with what you found, and say briefly what you couldn't check.)"
+    "using only what you saw in tool results, and say plainly what you didn't "
+    "find. Don't guess the rest.)"
+)
+REPEATED = (
+    "\n\n(Note from DevMind: you already made this exact call earlier in this "
+    "answer. For another part of a file, use a later start_line or `find`; if "
+    "you have what you need, answer now.)"
 )
 
 
@@ -86,6 +93,7 @@ async def run_agent(
     messages: list[Message] = list(history)
     tools_by_name = {tool.name: tool for tool in tools}
     said_something = False
+    calls_made: set[str] = set()  # to notice the AI repeating a call
 
     for step in range(max_steps + 1):
         if step > 0 and not await allow_ai_call():
@@ -149,11 +157,24 @@ async def run_agent(
                 yield Step(label)
             if result.source:
                 yield Cite(result.source)
-            messages.append(
-                ToolResultMessage(tool_call_id=call.id, content=result.text)
-            )
+            content = result.text
+            key = call_key(call)
+            if key in calls_made:
+                content += REPEATED  # break re-reading loops
+            calls_made.add(key)
+            messages.append(ToolResultMessage(tool_call_id=call.id, content=content))
 
     raise LLMError("The AI kept asking for tools and never answered")
+
+
+def call_key(call: ToolCall) -> str:
+    """The same tool with the same inputs gives the same key, whatever the
+    order or spacing of the inputs."""
+    try:
+        arguments = json.dumps(json.loads(call.arguments or "{}"), sort_keys=True)
+    except ValueError:
+        arguments = call.arguments
+    return f"{call.name}:{arguments}"
 
 
 def compact(messages: list[Message]) -> list[Message]:

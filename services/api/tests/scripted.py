@@ -20,6 +20,7 @@ class ScriptedProvider:
     def __init__(self, *turns: list[str | ToolCall] | Exception) -> None:
         self.turns = list(turns)
         self.received: list[tuple[list[Message], list[ToolSpec] | None]] = []
+        self.system_prompts: list[str] = []
 
     async def stream_reply(
         self,
@@ -28,6 +29,7 @@ class ScriptedProvider:
         tools: list[ToolSpec] | None = None,
     ) -> AsyncIterator[str | ToolCall]:
         self.received.append((list(messages), tools))
+        self.system_prompts.append(system_prompt)
         turn = self.turns.pop(0)
         if isinstance(turn, Exception):
             raise turn
