@@ -29,18 +29,18 @@ def test_list_files_shows_folders_first() -> None:
 
 def test_read_file_returns_numbered_lines_in_parts() -> None:
     first = run(client().read_file("owner/repo", "README.md"))
-    assert (first.first_line, first.last_line) == (1, 150)
+    assert (first.first_line, first.last_line) == (1, 80)
     first = first.text
 
     assert first.splitlines()[0] == (
-        "owner/repo/README.md, lines 1-150 of 400 (more: read_file with start_line=151):"
+        "owner/repo/README.md, lines 1-80 of 400 (more: read_file with start_line=81):"
     )
     assert first.splitlines()[1] == "1: line 1"
 
-    last = run(client().read_file("owner/repo", "README.md", start_line=301))
-    assert (last.first_line, last.last_line) == (301, 400)
+    last = run(client().read_file("owner/repo", "README.md", start_line=321))
+    assert (last.first_line, last.last_line) == (321, 400)
     last = last.text
-    assert last.splitlines()[0] == "owner/repo/README.md, lines 301-400 of 400:"
+    assert last.splitlines()[0] == "owner/repo/README.md, lines 321-400 of 400:"
 
 
 @pytest.mark.parametrize(
@@ -153,3 +153,18 @@ def test_search_without_a_token_is_explained() -> None:
 def test_search_github_cannot_run_is_explained() -> None:
     with pytest.raises(GitHubError, match="couldn't search"):
         run(client(token="t0k").search_code("someone/else", "line"))
+
+
+def test_find_jumps_to_the_first_matching_line() -> None:
+    part = run(client().read_file("owner/repo", "README.md", find="line 200"))
+
+    assert (part.first_line, part.last_line) == (195, 274)  # 5 lines of context
+    assert "200: line 200" in part.text
+
+
+def test_find_ignores_case_if_needed_and_explains_a_miss() -> None:
+    part = run(client().read_file("owner/repo", "README.md", find="LINE 3"))
+    assert part.first_line == 1  # line 3 is near the top
+
+    with pytest.raises(GitHubError, match="'zebra' does not appear"):
+        run(client().read_file("owner/repo", "README.md", find="zebra"))

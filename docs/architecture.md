@@ -98,11 +98,23 @@ allows about 10 searches a minute. Each round:
    and go back to 1.
 
 After `AGENT_MAX_STEPS` rounds the AI is asked once more without tools, so it
-must answer. Tool mistakes (unknown tool, bad inputs, missing file) go back
-to the AI as results so it can correct itself. Files are read 150 lines at a
-time to keep requests within Groq's token limits; when Groq says it is busy
-for 30 s or less, the loop waits and retries once. Only the final text is
-saved; tool steps are shown live but not stored.
+must answer (it is also told so in a note). Tool mistakes (unknown tool, bad
+inputs, missing file, or a tool call Groq itself rejects) go back to the AI so
+it can correct itself.
+
+Groq's free plan allows 8,000 tokens a minute, and every AI call re-sends the
+whole conversation, so the agent keeps it small:
+
+- `read_file` returns 80 lines (at most 4,000 characters) at a time; its
+  `find` input jumps to the first line containing some text, so a function in
+  a long file takes one step instead of many pages.
+- Search results are short: 5 files with one snippet each.
+- Before each call, long tool results older than the newest two are replaced
+  by a short note (`compact` in `loop.py`); the AI can call the tool again.
+- When Groq says it is busy for 60 s or less, the loop waits and tries again,
+  up to 3 times per step.
+
+Only the final text and its sources are saved; steps are shown live only.
 
 ## Planned integrations
 

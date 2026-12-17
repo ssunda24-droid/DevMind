@@ -4,7 +4,14 @@ import asyncio
 
 import pytest
 
-from devmind_api.agents.loop import AllowanceUsedUp, Cite, Step, TextPiece, run_agent
+from devmind_api.agents.loop import (
+    TRIMMED,
+    AllowanceUsedUp,
+    Cite,
+    Step,
+    TextPiece,
+    run_agent,
+)
 from devmind_api.agents.sources import Source
 from devmind_api.agents.tools import github_tools
 from devmind_api.integrations.github import GitHubClient
@@ -107,7 +114,7 @@ def test_files_read_are_cited_but_listings_and_errors_are_not() -> None:
     cites = [e.source for e in run(provider) if isinstance(e, Cite)]
 
     assert cites == [
-        Source(repo="owner/repo", path="README.md", start_line=1, end_line=150)
+        Source(repo="owner/repo", path="README.md", start_line=1, end_line=80)
     ]
 
 
@@ -152,6 +159,8 @@ def test_must_answer_once_the_step_limit_is_reached() -> None:
     events = run(provider, max_steps=2)
 
     assert [tools is None for _, tools in provider.received] == [False, False, True]
+    last_sent, _ = provider.received[-1]
+    assert "can't use tools any more" in last_sent[-1].content  # told to answer
     assert events[-1] == TextPiece("Final answer.")
 
 
@@ -178,6 +187,52 @@ def test_a_tool_call_the_provider_rejects_is_explained_to_the_ai() -> None:
     note = provider.received[1][0][-1]
     assert note.role == "user" and "missing properties: 'repo'" in note.content
     assert events[-1] == TextPiece("Found it.")
+
+
+def test_old_long_tool_results_are_trimmed_before_sending() -> None:
+    reads = [
+        [
+            call(
+                "read_file",
+                call_id=f"c{n}",
+                repo="owner/repo",
+                path="README.md",
+                start_line=1 + 80 * n,
+            )
+        ]
+        for n in range(3)
+    ]
+    provider = ScriptedProvider(
+        *reads,
+        [call("read_file", call_id="bad", repo="owner/repo", path="x")],
+        ["Done."],
+    )
+
+    run(provider)
+
+    sent, _ = provider.received[-1]
+    results = [m.content for m in sent if isinstance(m, ToolResultMessage)]
+    assert results[0] == TRIMMED  # oldest long read: replaced by a note
+    assert results[1] == TRIMMED
+    assert results[2].startswith("owner/repo/README.md, lines 161-240")  # newest 2
+    assert results[3].startswith("Error: Not found")  # (short ones are kept anyway)
+
+
+def test_waits_several_times_if_the_ai_stays_busy() -> None:
+    busy = LLMRateLimitError("busy", retry_after=0.01)
+    provider = ScriptedProvider(busy, busy, busy, ["Done."])
+
+    events = run(provider)
+
+    assert sum(isinstance(e, Step) for e in events) == 3
+    assert events[-1] == TextPiece("Done.")
+
+
+def test_gives_up_after_three_waits() -> None:
+    busy = LLMRateLimitError("busy", retry_after=0.01)
+
+    with pytest.raises(LLMRateLimitError):
+        run(ScriptedProvider(busy, busy, busy, busy, ["never reached"]))
 
 
 def test_waits_and_retries_when_the_ai_is_busy() -> None:

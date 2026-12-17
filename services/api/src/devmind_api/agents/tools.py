@@ -35,6 +35,13 @@ class ReadFileInput(BaseModel):
     start_line: int = Field(
         default=1, ge=1, description="Line to start at; files are read in parts"
     )
+    find: str | None = Field(
+        default=None,
+        max_length=200,
+        description='Optional: text to jump to, e.g. "def include_router". '
+        "Reading starts just before its first appearance; use it instead of "
+        "paging through a long file.",
+    )
 
 
 @dataclass(frozen=True)
@@ -78,7 +85,9 @@ def github_tools(client: GitHubClient, can_search: bool = False) -> list[Tool]:
 
     async def read_file(args: ReadFileInput) -> ToolResult:
         try:
-            part = await client.read_file(args.repo, args.path, args.start_line)
+            part = await client.read_file(
+                args.repo, args.path, args.start_line, args.find
+            )
         except GitHubError as error:
             return ToolResult(f"Error: {error}")
         if part.last_line < part.first_line:
@@ -103,12 +112,19 @@ def github_tools(client: GitHubClient, can_search: bool = False) -> list[Tool]:
         Tool(
             name="read_file",
             description="Read a text file from a public GitHub repository, "
-            "150 lines at a time, with line numbers.",
+            "80 lines at a time, with line numbers. To see a function or class "
+            "in a long file, pass its name as `find`.",
             input_model=ReadFileInput,
             run=read_file,
             label=lambda a: (
                 f"📄 Reading {a.repo}/{a.path}"
-                + (f" from line {a.start_line}" if a.start_line > 1 else "")
+                + (
+                    f" at “{a.find}”"
+                    if a.find
+                    else f" from line {a.start_line}"
+                    if a.start_line > 1
+                    else ""
+                )
             ),
         ),
     ]

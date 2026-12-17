@@ -32,6 +32,20 @@ from devmind_api.integrations.llm.base import (
 # Groq's free plan allows 8,000 tokens a minute, and every AI call re-sends the
 # whole conversation, so agent runs often need to wait for the next minute.
 MAX_WAIT_SECONDS = 60
+MAX_WAITS = 3  # per step: after a wait, the minute's allowance may still be short
+
+# Every AI call re-sends the whole conversation, so old tool results would be
+# paid for again and again. Only the newest ones are sent in full; older long
+# ones are replaced by a short note (the AI can call the tool again).
+KEEP_TOOL_RESULTS = 2
+SHORT_RESULT = 300  # characters; results this short (e.g. errors) are kept
+TRIMMED = (
+    "(Result shown earlier, removed to save space. Call the tool again if needed.)"
+)
+LAST_STEP = (
+    "(Note from DevMind, not the user: you can't use tools any more. Answer now "
+    "with what you found, and say briefly what you couldn't check.)"
+)
 
 
 @dataclass
@@ -78,13 +92,16 @@ async def run_agent(
             raise AllowanceUsedUp()
         # On the last step, offer no tools: the AI must answer with what it has.
         menu = [tool.spec() for tool in tools] if step < max_steps else None
+        to_send = compact(messages)
+        if menu is None and step > 0:
+            to_send.append(ChatMessage(role="user", content=LAST_STEP))
 
         text = ""
         calls: list[ToolCall] = []
         rejected: LLMToolCallError | None = None
-        for attempt in (1, 2):
+        for attempt in range(1, MAX_WAITS + 2):
             try:
-                async for item in provider.stream_reply(system_prompt, messages, menu):
+                async for item in provider.stream_reply(system_prompt, to_send, menu):
                     if isinstance(item, ToolCall):
                         calls.append(item)
                         continue
@@ -97,9 +114,9 @@ async def run_agent(
                 rejected = error  # handled below, like a tool that failed
                 break
             except LLMRateLimitError as error:
-                # Too many tokens this minute: wait as asked, then retry once.
+                # Too many tokens this minute: wait as asked, then try again.
                 wait = error.retry_after
-                if attempt == 2 or text or calls or wait is None:
+                if attempt > MAX_WAITS or text or calls or wait is None:
                     raise
                 if wait > MAX_WAIT_SECONDS:
                     raise
@@ -137,6 +154,23 @@ async def run_agent(
             )
 
     raise LLMError("The AI kept asking for tools and never answered")
+
+
+def compact(messages: list[Message]) -> list[Message]:
+    """The conversation to send to the AI: the same, except that long tool
+    results older than the newest KEEP_TOOL_RESULTS are replaced by a note."""
+    results = [i for i, m in enumerate(messages) if isinstance(m, ToolResultMessage)]
+    old = set(results[:-KEEP_TOOL_RESULTS])
+    compacted: list[Message] = []
+    for i, message in enumerate(messages):
+        if (
+            i in old
+            and isinstance(message, ToolResultMessage)
+            and len(message.content) > SHORT_RESULT
+        ):
+            message = message.model_copy(update={"content": TRIMMED})
+        compacted.append(message)
+    return compacted
 
 
 async def run_tool(

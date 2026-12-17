@@ -202,7 +202,7 @@ def test_answers_cite_the_files_the_agent_read(client: TestClient) -> None:
 
     provider = ScriptedProvider(
         [call("read_file", repo="owner/repo", path="README.md")],
-        [call("read_file", repo="owner/repo", path="README.md", start_line=151)],
+        [call("read_file", repo="owner/repo", path="README.md", start_line=81)],
         [call("read_file", repo="owner/repo", path="missing.py")],  # fails
         ["Done."],
     )
@@ -221,8 +221,8 @@ def test_answers_cite_the_files_the_agent_read(client: TestClient) -> None:
         "repo": "owner/repo",
         "path": "README.md",
         "start_line": 1,
-        "end_line": 300,
-        "url": "https://github.com/owner/repo/blob/HEAD/README.md?plain=1#L1-L300",
+        "end_line": 160,
+        "url": "https://github.com/owner/repo/blob/HEAD/README.md?plain=1#L1-L160",
     }
     assert done["sources"] == [readme]
 

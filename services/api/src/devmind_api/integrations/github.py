@@ -13,8 +13,10 @@ import httpx2
 GITHUB_API = "https://api.github.com"
 REPO_NAME = re.compile(r"^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$")
 MAX_ENTRIES = 200  # folder entries shown
-LINES_PER_READ = 150  # file lines per read_file call
-MAX_CHARS = 8_000  # keeps each read small: the AI re-reads it on every step
+# Each read is kept small: it is sent to the AI again on later steps, and
+# Groq's free plan allows only 8,000 tokens a minute.
+LINES_PER_READ = 80  # file lines per read_file call
+MAX_CHARS = 4_000
 # Search results are kept short: the AI is sent them again on every later step.
 SEARCH_RESULTS = 5  # files shown per search
 SNIPPET_CHARS = 200  # one matching snippet per file, cut to this length
@@ -42,6 +44,16 @@ def clean_path(path: str) -> str:
     if ".." in path.split("/") or "\\" in path or len(path) > 500:
         raise GitHubError(f"'{path}' is not a valid path inside a repository.")
     return path
+
+
+def find_line(lines: list[str], find: str, path: str) -> int:
+    """Where to start reading to show the first line containing `find`
+    (exact case first, then any case): a few lines before it, for context."""
+    for match in (lambda line: find in line, lambda line: find.lower() in line.lower()):
+        for number, line in enumerate(lines, start=1):
+            if match(line):
+                return max(1, number - 5)
+    raise GitHubError(f"'{find}' does not appear in '{path}'.")
 
 
 def check_repo(repo: str) -> None:
@@ -177,7 +189,11 @@ class GitHubClient:
         where = f"{repo}/{path}" if path else repo
         return f"Contents of {where}:\n" + ("\n".join(lines) or "(empty)")
 
-    async def read_file(self, repo: str, path: str, start_line: int = 1) -> FilePart:
+    async def read_file(
+        self, repo: str, path: str, start_line: int = 1, find: str | None = None
+    ) -> FilePart:
+        """Read LINES_PER_READ lines from `start_line`, or, if `find` is given,
+        from a few lines before the first line that contains it."""
         path = clean_path(path)
         if not path:
             raise GitHubError("Give the path of a file to read.")
@@ -196,6 +212,8 @@ class GitHubClient:
             raise GitHubError(f"'{path}' is not a text file.") from error
 
         lines = text.splitlines()
+        if find:
+            start_line = find_line(lines, find, path)
         if start_line > max(len(lines), 1):
             raise GitHubError(f"'{path}' has only {len(lines)} lines.")
         shown: list[str] = []
