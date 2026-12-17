@@ -9,6 +9,7 @@ from devmind_api.integrations.llm.base import (
     LLMError,
     LLMInputTooLongError,
     LLMRateLimitError,
+    LLMToolCallError,
     Message,
     ToolCall,
     ToolCallsMessage,
@@ -137,6 +138,11 @@ class GroqProvider:
         if response.status_code == 401:
             raise LLMError("Groq rejected the API key. Check GROQ_API_KEY.")
         await response.aread()  # a streamed body must be read before using .text
+        if response.status_code == 400:
+            try:
+                raise_tool_call_error(response.json().get("error", {}))
+            except ValueError:  # not JSON
+                pass
         raise LLMError(f"Groq returned {response.status_code}: {response.text}")
 
     @staticmethod
@@ -145,6 +151,7 @@ class GroqProvider:
         try:
             event = json.loads(data)
             if "error" in event:
+                raise_tool_call_error(event["error"])
                 raise LLMError(f"Groq reported an error mid-reply: {event['error']}")
             # Some events carry no text, such as the model's reasoning or usage.
             if not event["choices"]:
@@ -158,3 +165,11 @@ class GroqProvider:
             )
         except (ValueError, KeyError, IndexError, TypeError, AttributeError) as error:
             raise LLMError("Groq sent a reply we could not understand") from error
+
+
+def raise_tool_call_error(error: object) -> None:
+    """Groq checks tool calls against the tool's schema itself. If the AI got
+    the inputs wrong, it stops the reply with code "tool_use_failed"; raise
+    LLMToolCallError so the agent can tell the AI and let it try again."""
+    if isinstance(error, dict) and error.get("code") == "tool_use_failed":
+        raise LLMToolCallError(str(error.get("message", "invalid tool call")))

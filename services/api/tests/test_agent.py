@@ -11,6 +11,7 @@ from devmind_api.integrations.github import GitHubClient
 from devmind_api.integrations.llm.base import (
     ChatMessage,
     LLMRateLimitError,
+    LLMToolCallError,
     ToolCallsMessage,
     ToolResultMessage,
 )
@@ -36,6 +37,35 @@ def run(provider: ScriptedProvider, max_steps: int = 8, allowance: int = 100):
         ]
 
     return asyncio.run(collect())
+
+
+def test_search_is_only_offered_with_a_token() -> None:
+    def names(can_search: bool) -> list[str]:
+        client = GitHubClient(transport=fake_github())
+        return [tool.name for tool in github_tools(client, can_search)]
+
+    assert names(can_search=False) == ["list_files", "read_file"]
+    assert names(can_search=True) == ["list_files", "read_file", "search_code"]
+
+
+def test_search_results_go_to_the_ai_but_are_not_cited() -> None:
+    tools = github_tools(GitHubClient(token="t", transport=fake_github()), True)
+    provider = ScriptedProvider(
+        [call("search_code", repo="owner/repo", query="line")],
+        ["It's in README.md."],
+    )
+
+    async def collect():
+        async def allow() -> bool:
+            return True
+
+        return [e async for e in run_agent(provider, "s", QUESTION, tools, 8, allow)]
+
+    events = asyncio.run(collect())
+
+    assert events[0] == Step("🔎 Searching owner/repo for “line”")
+    assert not any(isinstance(e, Cite) for e in events)  # only reads are cited
+    assert "README.md" in provider.received[1][0][-1].content
 
 
 def test_answers_directly_when_no_tool_is_needed() -> None:
@@ -134,6 +164,20 @@ def test_stops_when_the_daily_allowance_runs_out() -> None:
     with pytest.raises(AllowanceUsedUp):
         run(provider, allowance=0)
     assert len(provider.received) == 1
+
+
+def test_a_tool_call_the_provider_rejects_is_explained_to_the_ai() -> None:
+    provider = ScriptedProvider(
+        LLMToolCallError("missing properties: 'repo'"),
+        [call("list_files", repo="owner/repo")],
+        ["Found it."],
+    )
+
+    events = run(provider)
+
+    note = provider.received[1][0][-1]
+    assert note.role == "user" and "missing properties: 'repo'" in note.content
+    assert events[-1] == TextPiece("Found it.")
 
 
 def test_waits_and_retries_when_the_ai_is_busy() -> None:

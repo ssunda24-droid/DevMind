@@ -17,9 +17,11 @@ from pydantic import ValidationError
 from devmind_api.agents.sources import Source
 from devmind_api.agents.tools import Tool, ToolResult
 from devmind_api.integrations.llm.base import (
+    ChatMessage,
     LLMError,
     LLMProvider,
     LLMRateLimitError,
+    LLMToolCallError,
     Message,
     ToolCall,
     ToolCallsMessage,
@@ -27,7 +29,9 @@ from devmind_api.integrations.llm.base import (
 )
 
 # Waits longer than this (e.g. the daily limit) aren't worth waiting for.
-MAX_WAIT_SECONDS = 30
+# Groq's free plan allows 8,000 tokens a minute, and every AI call re-sends the
+# whole conversation, so agent runs often need to wait for the next minute.
+MAX_WAIT_SECONDS = 60
 
 
 @dataclass
@@ -77,6 +81,7 @@ async def run_agent(
 
         text = ""
         calls: list[ToolCall] = []
+        rejected: LLMToolCallError | None = None
         for attempt in (1, 2):
             try:
                 async for item in provider.stream_reply(system_prompt, messages, menu):
@@ -88,6 +93,9 @@ async def run_agent(
                     text += item
                     yield TextPiece(item)
                 break
+            except LLMToolCallError as error:
+                rejected = error  # handled below, like a tool that failed
+                break
             except LLMRateLimitError as error:
                 # Too many tokens this minute: wait as asked, then retry once.
                 wait = error.retry_after
@@ -98,6 +106,21 @@ async def run_agent(
                 yield Step(f"⏳ The AI is busy; waiting {math.ceil(wait)} seconds…")
                 await asyncio.sleep(wait)
         said_something = said_something or bool(text)
+
+        if rejected:
+            # The provider refused the AI's tool call (e.g. a missing input).
+            # Tell the AI why and let it try again; this uses a step.
+            if text:
+                messages.append(ChatMessage(role="assistant", content=text))
+            messages.append(
+                ChatMessage(
+                    role="user",
+                    content=f"(Note from DevMind, not the user: your tool call "
+                    f"was rejected: {rejected}. Call the tool again with valid "
+                    "inputs, or answer without it.)",
+                )
+            )
+            continue
 
         if not calls:
             return  # the AI answered: done

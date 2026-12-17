@@ -1,4 +1,4 @@
-"""Reads public GitHub repositories: list a folder, read a file.
+"""Reads public GitHub repositories: list a folder, read a file, search code.
 
 Problems come back as GitHubError with a plain explanation, which the agent
 passes to the AI so it can try something else.
@@ -15,6 +15,11 @@ REPO_NAME = re.compile(r"^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$")
 MAX_ENTRIES = 200  # folder entries shown
 LINES_PER_READ = 150  # file lines per read_file call
 MAX_CHARS = 8_000  # keeps each read small: the AI re-reads it on every step
+# Search results are kept short: the AI is sent them again on every later step.
+SEARCH_RESULTS = 5  # files shown per search
+SNIPPET_CHARS = 200  # one matching snippet per file, cut to this length
+# Search qualifiers that would widen a search beyond the asked repository.
+SCOPE_QUALIFIER = re.compile(r"\b(?:repo|org|user):\S*", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -39,6 +44,14 @@ def clean_path(path: str) -> str:
     return path
 
 
+def check_repo(repo: str) -> None:
+    if not REPO_NAME.match(repo):
+        raise GitHubError(
+            f"'{repo}' is not a repository name. Use the form owner/name, "
+            "e.g. fastapi/fastapi."
+        )
+
+
 class GitHubClient:
     def __init__(
         self,
@@ -48,18 +61,13 @@ class GitHubClient:
         self._token = token
         self._transport = transport  # tests pass a fake GitHub here
 
-    async def _get(self, repo: str, path: str, raw: bool) -> httpx2.Response:
-        if not REPO_NAME.match(repo):
-            raise GitHubError(
-                f"'{repo}' is not a repository name. Use the form owner/name, "
-                "e.g. fastapi/fastapi."
-            )
-        url = f"{GITHUB_API}/repos/{repo}/contents/{quote(path)}"
+    async def _send(
+        self, url: str, accept: str, params: dict[str, str | int] | None = None
+    ) -> httpx2.Response:
+        """GET from GitHub. Raises GitHubError if GitHub can't be reached or
+        its limit is reached; other errors are left to the caller."""
         headers = {
-            # raw = the file's text itself, instead of JSON describing it
-            "Accept": "application/vnd.github.raw+json"
-            if raw
-            else "application/vnd.github+json",
+            "Accept": accept,
             "X-GitHub-Api-Version": "2022-11-28",
             "User-Agent": "DevMind",
         }
@@ -70,27 +78,86 @@ class GitHubClient:
             async with httpx2.AsyncClient(
                 transport=self._transport, timeout=15, follow_redirects=True
             ) as client:
-                response = await client.get(url, headers=headers)
+                response = await client.get(url, headers=headers, params=params)
         except httpx2.HTTPError as error:
             raise GitHubError("Could not reach GitHub. Try again later.") from error
 
+        if response.status_code == 429 or (
+            response.status_code == 403
+            and response.headers.get("x-ratelimit-remaining") == "0"
+        ):
+            raise GitHubError(
+                "GitHub's limit has been reached for now (searches: about 10 "
+                "a minute). Try again in a while, or use list_files and read_file."
+            )
+        return response
+
+    async def _get(self, repo: str, path: str, raw: bool) -> httpx2.Response:
+        check_repo(repo)
+        response = await self._send(
+            f"{GITHUB_API}/repos/{repo}/contents/{quote(path)}",
+            # raw = the file's text itself, instead of JSON describing it
+            "application/vnd.github.raw+json" if raw else "application/vnd.github+json",
+        )
         if response.status_code == 404:
             raise GitHubError(
                 f"Not found: '{path or '(top level)'}' in {repo}. Check the "
                 "repository name and path; they are case-sensitive, and only "
                 "public repositories can be read."
             )
-        if response.status_code == 429 or (
-            response.status_code == 403
-            and response.headers.get("x-ratelimit-remaining") == "0"
-        ):
-            raise GitHubError(
-                "GitHub's limit for reading code has been reached for now. "
-                "Try again in a while."
-            )
         if response.status_code != 200:
             raise GitHubError(f"GitHub returned an error ({response.status_code}).")
         return response
+
+    async def search_code(self, repo: str, query: str) -> str:
+        """Files in `repo` that contain the words in `query`, with snippets.
+        GitHub only allows this with a token."""
+        check_repo(repo)
+        words = " ".join(SCOPE_QUALIFIER.sub(" ", query).split())
+        if not words:
+            raise GitHubError("Give some words to search for.")
+        response = await self._send(
+            f"{GITHUB_API}/search/code",
+            # text-match: also send the snippets of code that matched
+            "application/vnd.github.text-match+json",
+            {"q": f"{words} repo:{repo}", "per_page": SEARCH_RESULTS},
+        )
+        if response.status_code == 401:
+            raise GitHubError("Code search needs a GitHub token, which isn't set.")
+        if response.status_code == 422:
+            raise GitHubError(
+                f"GitHub couldn't search {repo} for '{words}'. Check the "
+                "repository name, or try simpler words."
+            )
+        if response.status_code != 200:
+            raise GitHubError(f"GitHub returned an error ({response.status_code}).")
+
+        found = response.json()
+        items = found.get("items", [])
+        if not items:
+            return f"No files in {repo} contain '{words}'."
+        total = found.get("total_count", len(items))
+        files = "1 file" if total == 1 else f"{total} files"
+        heading = (
+            f"Found '{words}' in {files} of {repo} "
+            f"(showing {len(items)}; use read_file to see the code):"
+        )
+        lines = [heading]
+        for item in items:
+            lines.append(item["path"])
+            snippets = [
+                m["fragment"]
+                for m in item.get("text_matches", [])
+                if m.get("property") == "content"
+            ]
+            for snippet in snippets[:1]:
+                short = " ".join(snippet.split())  # one line
+                if len(short) > SNIPPET_CHARS:
+                    short = short[: SNIPPET_CHARS - 1] + "…"
+                lines.append(f"  … {short}")
+        if found.get("incomplete_results"):
+            lines.append("(GitHub stopped early; there may be more matches.)")
+        return "\n".join(lines)
 
     async def list_files(self, repo: str, path: str = "") -> str:
         path = clean_path(path)

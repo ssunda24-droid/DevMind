@@ -83,9 +83,12 @@ Every attempt counts, including failed ones. `GET /usage` returns
 ## Agent: GitHub code explorer
 
 `/chat` runs a small agent loop of our own (`agents/loop.py`, no framework).
-The AI is offered two tools (`agents/tools.py`): `list_files(repo, path)` and
-`read_file(repo, path, start_line)`, which read public GitHub repositories
-through `integrations/github.py`. Each round:
+The AI is offered tools (`agents/tools.py`) that read public GitHub
+repositories through `integrations/github.py`: `list_files(repo, path)`,
+`read_file(repo, path, start_line)` and, only when `GITHUB_TOKEN` is set
+(GitHub requires one for it), `search_code(repo, query)`. Search is kept to
+the asked repository (`repo:`/`org:`/`user:` words are removed), and GitHub
+allows about 10 searches a minute. Each round:
 
 1. Ask the AI (each AI call uses one daily message; if none are left, the
    run stops with an error and nothing is saved).

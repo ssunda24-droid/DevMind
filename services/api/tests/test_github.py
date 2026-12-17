@@ -110,3 +110,46 @@ def test_token_is_sent_when_given() -> None:
     run(client(token="t0k", transport=fake_github(requests)).list_files("owner/repo"))
 
     assert requests[0].headers["Authorization"] == "Bearer t0k"
+
+
+def test_search_finds_files_with_snippets() -> None:
+    found = run(client(token="t0k").search_code("owner/repo", "line"))
+
+    assert found.splitlines() == [
+        (
+            "Found 'line' in 1 file of owner/repo "
+            "(showing 1; use read_file to see the code):"
+        ),
+        "README.md",
+        "  … line 1 line 2",  # content snippets only, on one line
+    ]
+
+
+def test_search_with_no_matches_says_so() -> None:
+    found = run(client(token="t0k").search_code("owner/repo", "zebra"))
+
+    assert found == "No files in owner/repo contain 'zebra'."
+
+
+def test_search_stays_inside_the_asked_repository() -> None:
+    requests: list[httpx2.Request] = []
+    github = client(token="t0k", transport=fake_github(requests))
+
+    run(github.search_code("owner/repo", "line repo:other/secret ORG:big user:x"))
+
+    assert requests[0].url.params["q"] == "line repo:owner/repo"
+
+
+def test_search_needs_words() -> None:
+    with pytest.raises(GitHubError, match="Give some words"):
+        run(client(token="t0k").search_code("owner/repo", "repo:other/x"))
+
+
+def test_search_without_a_token_is_explained() -> None:
+    with pytest.raises(GitHubError, match="needs a GitHub token"):
+        run(client().search_code("owner/repo", "line"))
+
+
+def test_search_github_cannot_run_is_explained() -> None:
+    with pytest.raises(GitHubError, match="couldn't search"):
+        run(client(token="t0k").search_code("someone/else", "line"))

@@ -46,11 +46,14 @@ FILES = {
 
 
 def fake_github(requests: list[httpx2.Request] | None = None) -> httpx2.MockTransport:
-    """Serves owner/repo with the FILES above; everything else is 404."""
+    """Serves owner/repo with the FILES above; everything else is 404.
+    Code search finds "line" in README.md, like GitHub, only with a token."""
 
     def handler(request: httpx2.Request) -> httpx2.Response:
         if requests is not None:
             requests.append(request)
+        if request.url.path == "/search/code":
+            return search(request)
         prefix = "/repos/owner/repo/contents/"
         if not request.url.path.startswith(prefix):
             return httpx2.Response(404)
@@ -67,3 +70,26 @@ def fake_github(requests: list[httpx2.Request] | None = None) -> httpx2.MockTran
         )
 
     return httpx2.MockTransport(handler)
+
+
+def search(request: httpx2.Request) -> httpx2.Response:
+    if "authorization" not in request.headers:
+        return httpx2.Response(401, json={"message": "Requires authentication"})
+    words, _, repo = request.url.params["q"].rpartition(" repo:")
+    if repo != "owner/repo":
+        return httpx2.Response(422)
+    items = []
+    if words == "line":
+        items = [
+            {
+                "path": "README.md",
+                "text_matches": [
+                    {"property": "content", "fragment": "line 1\nline 2"},
+                    {"property": "path", "fragment": "README.md"},
+                ],
+            }
+        ]
+    return httpx2.Response(
+        200,
+        json={"total_count": len(items), "incomplete_results": False, "items": items},
+    )

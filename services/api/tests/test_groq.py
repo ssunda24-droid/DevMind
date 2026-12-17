@@ -12,6 +12,7 @@ from devmind_api.integrations.llm.base import (
     LLMError,
     LLMInputTooLongError,
     LLMRateLimitError,
+    LLMToolCallError,
 )
 from devmind_api.integrations.llm.groq import GroqProvider
 
@@ -177,3 +178,36 @@ def test_rate_limit_says_how_long_to_wait() -> None:
         ask(lambda request: httpx2.Response(429, headers={"retry-after": "7"}))
 
     assert caught.value.retry_after == 7
+
+
+TOOL_USE_FAILED = {
+    "message": "parameters for tool search_code did not match schema: "
+    "missing properties: 'repo'",
+    "type": "invalid_request_error",
+    "code": "tool_use_failed",
+}
+
+
+def test_rejected_tool_call_mid_reply_is_reported_as_such() -> None:
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        return groq_sends(json.dumps({"error": TOOL_USE_FAILED}))
+
+    with pytest.raises(LLMToolCallError, match="missing properties: 'repo'"):
+        ask(handler)
+
+
+def test_rejected_tool_call_before_the_reply_is_reported_as_such() -> None:
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(400, json={"error": TOOL_USE_FAILED})
+
+    with pytest.raises(LLMToolCallError, match="missing properties: 'repo'"):
+        ask(handler)
+
+
+def test_other_bad_requests_are_ordinary_errors() -> None:
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(400, json={"error": {"code": "something_else"}})
+
+    with pytest.raises(LLMError) as caught:
+        ask(handler)
+    assert not isinstance(caught.value, LLMToolCallError)

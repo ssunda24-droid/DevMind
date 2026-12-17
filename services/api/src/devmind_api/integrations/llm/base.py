@@ -79,5 +79,10 @@ class LLMRateLimitError(LLMError):
         self.retry_after = retry_after  # seconds the provider asked us to wait
 
 
+class LLMToolCallError(LLMError):
+    """The provider rejected the AI's tool call (e.g. a required input was
+    missing). The message says why; the AI can be told and try again."""
+
+
 class LLMInputTooLongError(LLMError):
     """The conversation is too long for the provider to accept."""

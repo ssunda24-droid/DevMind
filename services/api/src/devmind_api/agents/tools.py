@@ -20,6 +20,15 @@ class ListFilesInput(BaseModel):
     path: str = Field(default="", description="Folder to list; empty for the top")
 
 
+class SearchCodeInput(BaseModel):
+    repo: str = REPO
+    query: str = Field(
+        min_length=1,
+        max_length=200,
+        description='Words to find, e.g. "use_one_message" or "class Settings"',
+    )
+
+
 class ReadFileInput(BaseModel):
     repo: str = REPO
     path: str = Field(description='File to read, e.g. "README.md"')
@@ -50,10 +59,20 @@ class Tool:
         )
 
 
-def github_tools(client: GitHubClient) -> list[Tool]:
+def github_tools(client: GitHubClient, can_search: bool = False) -> list[Tool]:
+    """The GitHub tools. search_code is only offered when `can_search` (GitHub
+    requires a token for it): a tool that always fails would waste the AI's steps.
+    """
+
     async def list_files(args: ListFilesInput) -> ToolResult:
         try:
             return ToolResult(await client.list_files(args.repo, args.path))
+        except GitHubError as error:
+            return ToolResult(f"Error: {error}")
+
+    async def search_code(args: SearchCodeInput) -> ToolResult:
+        try:
+            return ToolResult(await client.search_code(args.repo, args.query))
         except GitHubError as error:
             return ToolResult(f"Error: {error}")
 
@@ -72,7 +91,7 @@ def github_tools(client: GitHubClient) -> list[Tool]:
         )
         return ToolResult(part.text, source)
 
-    return [
+    tools = [
         Tool(
             name="list_files",
             description="List the files and folders in a folder of a public "
@@ -93,8 +112,23 @@ def github_tools(client: GitHubClient) -> list[Tool]:
             ),
         ),
     ]
+    if can_search:
+        tools.append(
+            Tool(
+                name="search_code",
+                description="Find which files in a public GitHub repository "
+                "contain some words (e.g. a function or class name), with short "
+                "snippets. Faster than browsing folders when you know a name. "
+                "Searches whole words in the default branch; punctuation is "
+                "ignored. Then read_file the files you need.",
+                input_model=SearchCodeInput,
+                run=search_code,
+                label=lambda a: f"🔎 Searching {a.repo} for “{a.query}”",
+            )
+        )
+    return tools
 
 
 def get_tools(settings: Annotated[Settings, Depends(get_settings)]) -> list[Tool]:
     token = settings.github_token.get_secret_value() if settings.github_token else None
-    return github_tools(GitHubClient(token=token))
+    return github_tools(GitHubClient(token=token), can_search=token is not None)
