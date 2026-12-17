@@ -3,6 +3,8 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
 
 import ConversationList from "@/components/ConversationList";
+import Markdown from "@/components/Markdown";
+import Sources from "@/components/Sources";
 import {
   type ChatMessage,
   type ConversationSummary,
@@ -31,6 +33,10 @@ export default function Chat() {
   // The chat the user most recently clicked. If they click quickly, an older,
   // slower load must not replace the newer one.
   const latestOpen = useRef<number | null>(null);
+  // Cancels the reply being streamed (the Stop button).
+  const stopReply = useRef<AbortController | null>(null);
+  // The bottom of the messages, to scroll to as the reply grows.
+  const bottom = useRef<HTMLDivElement>(null);
 
   function refreshList() {
     listConversations()
@@ -53,7 +59,14 @@ export default function Chat() {
     getUsage()
       .then(setUsage)
       .catch(() => setUsage(null));
+    // Stop any reply still streaming when the page closes or the user changes.
+    return () => stopReply.current?.abort();
   }, []);
+
+  // Follow the reply as it streams in.
+  useEffect(() => {
+    bottom.current?.scrollIntoView({ block: "end" });
+  }, [messages, steps]);
 
   async function openConversation(id: number) {
     latestOpen.current = id;
@@ -100,27 +113,37 @@ export default function Chat() {
     setError(null);
     setSending(true);
     setSteps([]);
+    const controller = new AbortController();
+    stopReply.current = controller;
 
     try {
       let reply = "";
-      const id = await streamChat(
-        activeId,
-        text,
-        (piece) => {
+      const { conversationId, sources } = await streamChat(activeId, text, {
+        onText: (piece) => {
           reply += piece;
           setMessages([...withQuestion, { role: "assistant", content: reply }]);
         },
-        (label) => setSteps((previous) => [...previous, label]),
-      );
-      setActiveId(id); // a new chat now has an id
+        onStep: (label) => setSteps((previous) => [...previous, label]),
+        signal: controller.signal,
+      });
+      setMessages([
+        ...withQuestion,
+        { role: "assistant", content: reply, sources },
+      ]);
+      setActiveId(conversationId); // a new chat now has an id
       refreshList(); // new title, and this chat moves to the top
     } catch (error) {
       // Nothing was saved, so undo the screen too, and put the user's text back
       // in the box so it is not lost.
       setMessages(messages);
       setDraft(text);
-      setError(messageOf(error));
+      setError(
+        controller.signal.aborted
+          ? "Stopped. Nothing was saved; your message is back in the box."
+          : messageOf(error),
+      );
     } finally {
+      stopReply.current = null;
       setSending(false);
       setSteps([]);
       refreshUsage(); // every attempt counts, even one that failed
@@ -147,18 +170,24 @@ export default function Chat() {
           {messages.length === 0 && (
             <p className="m-auto text-zinc-500">Ask DevMind anything.</p>
           )}
-          {messages.map((message, index) => (
-            <p
-              key={index}
-              className={`max-w-[85%] whitespace-pre-wrap break-words rounded-2xl px-4 py-2 ${
-                message.role === "user"
-                  ? "self-end bg-blue-600 text-white"
-                  : "self-start bg-zinc-100 dark:bg-zinc-800"
-              }`}
-            >
-              {message.content}
-            </p>
-          ))}
+          {messages.map((message, index) =>
+            message.role === "user" ? (
+              <p
+                key={index}
+                className="max-w-[85%] self-end whitespace-pre-wrap break-words rounded-2xl bg-blue-600 px-4 py-2 text-white"
+              >
+                {message.content}
+              </p>
+            ) : (
+              <div
+                key={index}
+                className="min-w-0 max-w-[85%] self-start rounded-2xl bg-zinc-100 px-4 py-2 dark:bg-zinc-800"
+              >
+                <Markdown text={message.content} />
+                <Sources sources={message.sources ?? []} />
+              </div>
+            ),
+          )}
           {sending && steps.length > 0 && (
             <ul className="flex flex-col gap-1 text-sm text-zinc-500">
               {steps.map((step, index) => (
@@ -169,6 +198,7 @@ export default function Chat() {
           {sending && messages.at(-1)?.role === "user" && (
             <p className="text-zinc-500">Thinking…</p>
           )}
+          <div ref={bottom} />
         </div>
 
         {error && (
@@ -187,13 +217,23 @@ export default function Chat() {
             placeholder="Type a message"
             className="min-w-0 flex-1 rounded-lg border border-zinc-300 bg-transparent px-3 py-2 dark:border-zinc-700"
           />
-          <button
-            type="submit"
-            disabled={sending || !draft.trim()}
-            className="rounded-lg bg-blue-600 px-4 py-2 text-white disabled:opacity-50"
-          >
-            Send
-          </button>
+          {sending ? (
+            <button
+              type="button"
+              onClick={() => stopReply.current?.abort()}
+              className="rounded-lg border border-zinc-300 px-4 py-2 dark:border-zinc-700"
+            >
+              Stop
+            </button>
+          ) : (
+            <button
+              type="submit"
+              disabled={!draft.trim()}
+              className="rounded-lg bg-blue-600 px-4 py-2 text-white disabled:opacity-50"
+            >
+              Send
+            </button>
+          )}
         </form>
         {usage && (
           <p className="text-xs text-zinc-500">

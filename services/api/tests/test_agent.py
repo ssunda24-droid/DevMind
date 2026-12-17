@@ -4,7 +4,8 @@ import asyncio
 
 import pytest
 
-from devmind_api.agents.loop import AllowanceUsedUp, Step, TextPiece, run_agent
+from devmind_api.agents.loop import AllowanceUsedUp, Cite, Step, TextPiece, run_agent
+from devmind_api.agents.sources import Source
 from devmind_api.agents.tools import github_tools
 from devmind_api.integrations.github import GitHubClient
 from devmind_api.integrations.llm.base import (
@@ -63,6 +64,21 @@ def test_runs_a_tool_and_gives_the_result_back_to_the_ai() -> None:
     assert isinstance(result, ToolResultMessage)
     assert result.tool_call_id == "c1"
     assert "README.md (120 bytes)" in result.content
+
+
+def test_files_read_are_cited_but_listings_and_errors_are_not() -> None:
+    provider = ScriptedProvider(
+        [call("list_files", repo="owner/repo")],
+        [call("read_file", repo="owner/repo", path="nope.py")],
+        [call("read_file", repo="owner/repo", path="README.md")],
+        ["Answer."],
+    )
+
+    cites = [e.source for e in run(provider) if isinstance(e, Cite)]
+
+    assert cites == [
+        Source(repo="owner/repo", path="README.md", start_line=1, end_line=150)
+    ]
 
 
 def test_text_from_different_steps_is_kept_apart() -> None:

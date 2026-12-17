@@ -14,7 +14,8 @@ from dataclasses import dataclass
 
 from pydantic import ValidationError
 
-from devmind_api.agents.tools import Tool
+from devmind_api.agents.sources import Source
+from devmind_api.agents.tools import Tool, ToolResult
 from devmind_api.integrations.llm.base import (
     LLMError,
     LLMProvider,
@@ -39,7 +40,12 @@ class Step:
     label: str  # shown to the person, e.g. "📄 Reading fastapi/fastapi/README.md"
 
 
-AgentEvent = TextPiece | Step
+@dataclass
+class Cite:
+    source: Source  # part of a file the agent read (not shown live)
+
+
+AgentEvent = TextPiece | Step | Cite
 
 
 class AllowanceUsedUp(Exception):
@@ -54,7 +60,7 @@ async def run_agent(
     max_steps: int,
     allow_ai_call: Callable[[], Awaitable[bool]],
 ) -> AsyncIterator[AgentEvent]:
-    """Yield the answer's text and the agent's steps as they happen.
+    """Yield the answer's text, the agent's steps and what it read, as they happen.
 
     `allow_ai_call` is awaited before each AI call after the first (the caller
     already counted the first one); if it returns False, AllowanceUsedUp is raised.
@@ -101,12 +107,18 @@ async def run_agent(
             label, result = await run_tool(tools_by_name, call)
             if label:
                 yield Step(label)
-            messages.append(ToolResultMessage(tool_call_id=call.id, content=result))
+            if result.source:
+                yield Cite(result.source)
+            messages.append(
+                ToolResultMessage(tool_call_id=call.id, content=result.text)
+            )
 
     raise LLMError("The AI kept asking for tools and never answered")
 
 
-async def run_tool(tools: dict[str, Tool], call: ToolCall) -> tuple[str | None, str]:
+async def run_tool(
+    tools: dict[str, Tool], call: ToolCall
+) -> tuple[str | None, ToolResult]:
     """Run one tool call. Returns (label for the person, result for the AI).
 
     Mistakes by the AI (unknown tool, bad inputs) become an error result, so it
@@ -114,7 +126,7 @@ async def run_tool(tools: dict[str, Tool], call: ToolCall) -> tuple[str | None, 
     """
     tool = tools.get(call.name)
     if tool is None:
-        return None, f"Error: there is no tool called '{call.name}'."
+        return None, ToolResult(f"Error: there is no tool called '{call.name}'.")
     try:
         args = tool.input_model.model_validate_json(call.arguments or "{}")
     except ValidationError as error:
@@ -122,5 +134,5 @@ async def run_tool(tools: dict[str, Tool], call: ToolCall) -> tuple[str | None, 
             f"{'.'.join(map(str, e['loc'])) or 'input'}: {e['msg']}"
             for e in error.errors()
         )
-        return None, f"Error: invalid inputs for {call.name}: {problems}"
+        return None, ToolResult(f"Error: invalid inputs for {call.name}: {problems}")
     return tool.label(args), await tool.run(args)

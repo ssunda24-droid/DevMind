@@ -7,6 +7,7 @@ from typing import Annotated, Any
 from fastapi import Depends
 from pydantic import BaseModel, Field
 
+from devmind_api.agents.sources import Source
 from devmind_api.core.config import Settings, get_settings
 from devmind_api.integrations.github import GitHubClient, GitHubError
 from devmind_api.integrations.llm.base import ToolSpec
@@ -28,11 +29,17 @@ class ReadFileInput(BaseModel):
 
 
 @dataclass(frozen=True)
+class ToolResult:
+    text: str  # what the AI is given
+    source: Source | None = None  # what the tool read, to cite in the answer
+
+
+@dataclass(frozen=True)
 class Tool:
     name: str
     description: str  # the AI reads this to decide when to use the tool
     input_model: type[BaseModel]  # checks the AI's inputs; becomes the schema
-    run: Callable[[Any], Awaitable[str]]
+    run: Callable[[Any], Awaitable[ToolResult]]
     label: Callable[[Any], str]  # what the person sees, e.g. "📄 Reading ..."
 
     def spec(self) -> ToolSpec:
@@ -44,17 +51,26 @@ class Tool:
 
 
 def github_tools(client: GitHubClient) -> list[Tool]:
-    async def list_files(args: ListFilesInput) -> str:
+    async def list_files(args: ListFilesInput) -> ToolResult:
         try:
-            return await client.list_files(args.repo, args.path)
+            return ToolResult(await client.list_files(args.repo, args.path))
         except GitHubError as error:
-            return f"Error: {error}"
+            return ToolResult(f"Error: {error}")
 
-    async def read_file(args: ReadFileInput) -> str:
+    async def read_file(args: ReadFileInput) -> ToolResult:
         try:
-            return await client.read_file(args.repo, args.path, args.start_line)
+            part = await client.read_file(args.repo, args.path, args.start_line)
         except GitHubError as error:
-            return f"Error: {error}"
+            return ToolResult(f"Error: {error}")
+        if part.last_line < part.first_line:
+            return ToolResult(part.text)  # an empty file: nothing to cite
+        source = Source(
+            repo=part.repo,
+            path=part.path,
+            start_line=part.first_line,
+            end_line=part.last_line,
+        )
+        return ToolResult(part.text, source)
 
     return [
         Tool(

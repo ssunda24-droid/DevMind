@@ -1,9 +1,10 @@
 """Saved conversations: list them, open one, delete one."""
 
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
 
+from devmind_api.agents.sources import Source
 from devmind_api.core.auth import CurrentUserDep
 from devmind_api.db.database import SessionDep
 from devmind_api.db.models import Conversation, Message
@@ -17,8 +18,12 @@ class ConversationSummary(BaseModel):
     title: str
 
 
+class SavedMessage(ChatMessage):
+    sources: list[Source] = Field(default_factory=list)  # files the agent read
+
+
 class ConversationDetail(ConversationSummary):
-    messages: list[ChatMessage]
+    messages: list[SavedMessage]
 
 
 async def find_own_conversation(
@@ -58,7 +63,14 @@ async def get_conversation(
     return ConversationDetail(
         id=conversation.id,
         title=conversation.title,
-        messages=[ChatMessage(role=m.role, content=m.content) for m in rows],
+        messages=[
+            SavedMessage(
+                role=m.role,
+                content=m.content,
+                sources=[Source.model_validate(s) for s in m.sources or []],
+            )
+            for m in rows
+        ],
     )
 
 

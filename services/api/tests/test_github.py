@@ -29,6 +29,8 @@ def test_list_files_shows_folders_first() -> None:
 
 def test_read_file_returns_numbered_lines_in_parts() -> None:
     first = run(client().read_file("owner/repo", "README.md"))
+    assert (first.first_line, first.last_line) == (1, 150)
+    first = first.text
 
     assert first.splitlines()[0] == (
         "owner/repo/README.md, lines 1-150 of 400 (more: read_file with start_line=151):"
@@ -36,6 +38,8 @@ def test_read_file_returns_numbered_lines_in_parts() -> None:
     assert first.splitlines()[1] == "1: line 1"
 
     last = run(client().read_file("owner/repo", "README.md", start_line=301))
+    assert (last.first_line, last.last_line) == (301, 400)
+    last = last.text
     assert last.splitlines()[0] == "owner/repo/README.md, lines 301-400 of 400:"
 
 

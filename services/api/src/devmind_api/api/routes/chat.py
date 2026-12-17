@@ -4,7 +4,8 @@ The reply comes from the agent, which may use tools (e.g. read GitHub code)
 before answering. It is sent as one JSON object per line:
     {"type": "text", "text": "Hel"}             a piece of the answer (many)
     {"type": "step", "label": "📄 Reading …"}   the agent used a tool
-    {"type": "done", "conversation_id": 7}      complete, and saved
+    {"type": "done", "conversation_id": 7,      complete, and saved, with the
+     "sources": [{"repo": …, "url": …}]}        parts of files the agent read
     {"type": "error", "message": "..."}         something broke partway through
 
 The question and the answer are saved together, only once the answer is
@@ -21,7 +22,15 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
-from devmind_api.agents.loop import AgentEvent, AllowanceUsedUp, TextPiece, run_agent
+from devmind_api.agents.loop import (
+    AgentEvent,
+    AllowanceUsedUp,
+    Cite,
+    Step,
+    TextPiece,
+    run_agent,
+)
+from devmind_api.agents.sources import Source, add_source
 from devmind_api.agents.tools import Tool, get_tools
 from devmind_api.core.auth import CurrentUserDep
 from devmind_api.core.config import Settings, get_settings
@@ -44,11 +53,13 @@ router = APIRouter(tags=["chat"])
 
 SYSTEM_PROMPT = (
     "You are DevMind, a friendly assistant for software developers. "
-    "Answer clearly and briefly, in plain text without Markdown formatting.\n\n"
+    "Answer clearly and briefly. You may use Markdown (lists, `code`, code "
+    "blocks), but not images.\n\n"
     "You can explore public GitHub repositories with the list_files and "
     "read_file tools. Use them when a question is about a specific repository's "
     "code: start with list_files to see the layout, read only the files you "
-    "need, and mention the file paths your answer is based on. If a tool "
+    "need. The files you read are listed under your answer as sources "
+    "automatically, so don't add a list of them yourself. If a tool "
     "returns an error, adjust and try again. For general programming "
     "questions, answer directly without tools."
 )
@@ -107,6 +118,7 @@ async def save_exchange(
     conversation_id: int | None,
     question: str,
     answer: str,
+    sources: list[Source],
 ) -> int | None:
     """Save the question and answer together. Returns the conversation's id,
     or None if the conversation was deleted while the AI was answering."""
@@ -125,7 +137,10 @@ async def save_exchange(
             [
                 Message(conversation_id=conversation.id, role="user", content=question),
                 Message(
-                    conversation_id=conversation.id, role="assistant", content=answer
+                    conversation_id=conversation.id,
+                    role="assistant",
+                    content=answer,
+                    sources=[s.model_dump(exclude={"url"}) for s in sources],
                 ),
             ]
         )
@@ -133,7 +148,7 @@ async def save_exchange(
     return conversation.id
 
 
-def to_event_line(event: AgentEvent) -> str:
+def to_event_line(event: TextPiece | Step) -> str:
     if isinstance(event, TextPiece):
         return to_line(type="text", text=event.text)
     return to_line(type="step", label=event.label)
@@ -152,8 +167,12 @@ async def stream_events(
             yield event
 
     answer = ""
+    sources: list[Source] = []
     try:
         async for event in all_events():
+            if isinstance(event, Cite):
+                add_source(sources, event.source)  # sent at the end, with "done"
+                continue
             if isinstance(event, TextPiece):
                 answer += event.text
             yield to_event_line(event)
@@ -170,12 +189,16 @@ async def stream_events(
         return
 
     conversation_id = await save_exchange(
-        sessionmaker, user, request.conversation_id, request.content, answer
+        sessionmaker, user, request.conversation_id, request.content, answer, sources
     )
     if conversation_id is None:
         yield to_line(type="error", message="This chat was deleted.")
     else:
-        yield to_line(type="done", conversation_id=conversation_id)
+        yield to_line(
+            type="done",
+            conversation_id=conversation_id,
+            sources=[s.model_dump() for s in sources],
+        )
 
 
 @router.post("/chat")

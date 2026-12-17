@@ -54,12 +54,13 @@ def test_new_chat_streams_reply_and_saves_it(client: TestClient) -> None:
     assert len(pieces) > 1
     assert "".join(p["text"] for p in pieces) == "(fake AI) You said: hello"
     assert last["type"] == "done"
+    assert last["sources"] == []  # no files read
 
     saved = client.get(f"/conversations/{last['conversation_id']}").json()
     assert saved["title"] == "hello"
     assert saved["messages"] == [
-        {"role": "user", "content": "hello"},
-        {"role": "assistant", "content": "(fake AI) You said: hello"},
+        {"role": "user", "content": "hello", "sources": []},
+        {"role": "assistant", "content": "(fake AI) You said: hello", "sources": []},
     ]
 
 
@@ -192,3 +193,39 @@ def test_agent_steps_are_streamed_and_each_ai_call_is_counted(
 
     saved = client.get(f"/conversations/{result[-1]['conversation_id']}").json()
     assert saved["messages"][-1]["content"] == "The README has 400 lines."
+
+
+def test_answers_cite_the_files_the_agent_read(client: TestClient) -> None:
+    from devmind_api.agents.tools import get_tools, github_tools
+    from devmind_api.integrations.github import GitHubClient
+    from tests.scripted import ScriptedProvider, call, fake_github
+
+    provider = ScriptedProvider(
+        [call("read_file", repo="owner/repo", path="README.md")],
+        [call("read_file", repo="owner/repo", path="README.md", start_line=151)],
+        [call("read_file", repo="owner/repo", path="missing.py")],  # fails
+        ["Done."],
+    )
+    app = client.app
+    assert isinstance(app, FastAPI)
+    app.dependency_overrides[get_llm_provider] = lambda: provider
+    app.dependency_overrides[get_tools] = lambda: github_tools(
+        GitHubClient(transport=fake_github())
+    )
+
+    done = events(chat(client, "Summarize owner/repo's README"))[-1]
+
+    # Two reads of the same file join into one source; the failed read is
+    # not cited.
+    readme = {
+        "repo": "owner/repo",
+        "path": "README.md",
+        "start_line": 1,
+        "end_line": 300,
+        "url": "https://github.com/owner/repo/blob/HEAD/README.md?plain=1#L1-L300",
+    }
+    assert done["sources"] == [readme]
+
+    saved = client.get(f"/conversations/{done['conversation_id']}").json()
+    assert saved["messages"][-1]["sources"] == [readme]  # still there later
+    assert saved["messages"][0]["sources"] == []  # the question has none

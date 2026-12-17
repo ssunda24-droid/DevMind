@@ -5,6 +5,7 @@ passes to the AI so it can try something else.
 """
 
 import re
+from dataclasses import dataclass
 from urllib.parse import quote
 
 import httpx2
@@ -14,6 +15,17 @@ REPO_NAME = re.compile(r"^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$")
 MAX_ENTRIES = 200  # folder entries shown
 LINES_PER_READ = 150  # file lines per read_file call
 MAX_CHARS = 8_000  # keeps each read small: the AI re-reads it on every step
+
+
+@dataclass(frozen=True)
+class FilePart:
+    """Some lines of a file: the text for the AI, and which lines they were."""
+
+    text: str
+    repo: str
+    path: str
+    first_line: int
+    last_line: int
 
 
 class GitHubError(Exception):
@@ -98,7 +110,7 @@ class GitHubClient:
         where = f"{repo}/{path}" if path else repo
         return f"Contents of {where}:\n" + ("\n".join(lines) or "(empty)")
 
-    async def read_file(self, repo: str, path: str, start_line: int = 1) -> str:
+    async def read_file(self, repo: str, path: str, start_line: int = 1) -> FilePart:
         path = clean_path(path)
         if not path:
             raise GitHubError("Give the path of a file to read.")
@@ -133,4 +145,10 @@ class GitHubClient:
         header = f"{repo}/{path}, lines {start_line}-{last} of {len(lines)}"
         if last < len(lines):
             header += f" (more: read_file with start_line={last + 1})"
-        return header + ":\n" + "\n".join(shown)
+        return FilePart(
+            text=header + ":\n" + "\n".join(shown),
+            repo=repo,
+            path=path,
+            first_line=start_line,
+            last_line=last,  # less than first_line for an empty file
+        )

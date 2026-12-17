@@ -1,8 +1,9 @@
 """Database tables. Each class is a table; each attribute is a column."""
 
 from datetime import UTC, date, datetime
+from typing import Any
 
-from sqlalchemy import ForeignKey, String, Text
+from sqlalchemy import JSON, ForeignKey, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from devmind_api.db.database import Base
@@ -34,6 +35,9 @@ class Message(Base):
     )
     role: Mapped[str] = mapped_column(String(20))  # "user" or "assistant"
     content: Mapped[str] = mapped_column(Text)
+    # Files the agent read for this answer (agents/sources.py); None for
+    # messages saved before sources existed, and for questions.
+    sources: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(default=utc_now)
 
 

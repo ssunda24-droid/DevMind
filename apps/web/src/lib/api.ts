@@ -22,10 +22,21 @@ export async function getHealth(signal?: AbortSignal): Promise<HealthResponse> {
   return response.json();
 }
 
-// Mirrors ChatMessage in services/api/src/devmind_api/integrations/llm/base.py
+// Mirrors Source in services/api/src/devmind_api/agents/sources.py:
+// part of a file the agent read for an answer.
+export type Source = {
+  repo: string;
+  path: string;
+  start_line: number;
+  end_line: number;
+  url: string; // opens those lines on GitHub
+};
+
+// Mirrors SavedMessage in services/api/src/devmind_api/api/routes/conversations.py
 export type ChatMessage = {
   role: "user" | "assistant";
   content: string;
+  sources?: Source[]; // answers only; missing while a reply is streaming
 };
 
 // Mirror the models in services/api/src/devmind_api/api/routes/conversations.py
@@ -86,23 +97,29 @@ export async function getUsage(): Promise<Usage> {
 type ChatEvent =
   | { type: "text"; text: string }
   | { type: "step"; label: string } // the agent is using a tool
-  | { type: "done"; conversation_id: number }
+  | { type: "done"; conversation_id: number; sources: Source[] }
   | { type: "error"; message: string };
 
 const CUT_OFF = "The reply was cut off. Please try again.";
 
+type StreamOptions = {
+  onText: (text: string) => void; // each piece of the reply as it arrives
+  onStep?: (label: string) => void; // the agent used a tool ("📄 Reading …")
+  signal?: AbortSignal; // abort it to stop the reply
+};
+
 // Adds a message to a conversation (or starts a new one when conversationId is
-// null) and calls onText with each piece of the reply as it arrives, and
-// onStep each time the agent uses a tool (e.g. "📄 Reading owner/repo/README.md").
-// Returns the conversation's id once the reply is complete and saved.
+// null) and streams the reply. Once the reply is complete and saved, returns
+// the conversation's id and the files the agent read. If it is stopped, the
+// server saves nothing.
 export async function streamChat(
   conversationId: number | null,
   content: string,
-  onText: (text: string) => void,
-  onStep: (label: string) => void = () => {},
-): Promise<number> {
+  { onText, onStep, signal }: StreamOptions,
+): Promise<{ conversationId: number; sources: Source[] }> {
   const response = await callApi("/chat", {
     method: "POST",
+    signal,
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ conversation_id: conversationId, content }),
   });
@@ -126,9 +143,11 @@ export async function streamChat(
 
     for (const line of lines) {
       const event: ChatEvent = JSON.parse(line);
-      if (event.type === "done") return event.conversation_id;
+      if (event.type === "done") {
+        return { conversationId: event.conversation_id, sources: event.sources };
+      }
       if (event.type === "error") throw new Error(event.message);
-      if (event.type === "step") onStep(event.label);
+      if (event.type === "step") onStep?.(event.label);
       else onText(event.text);
     }
   }
