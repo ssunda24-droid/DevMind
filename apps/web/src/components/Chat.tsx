@@ -8,8 +8,10 @@ import {
   type ConversationSummary,
   deleteConversation,
   getConversation,
+  getUsage,
   listConversations,
   streamChat,
+  type Usage,
 } from "@/lib/api";
 
 function messageOf(error: unknown): string {
@@ -23,6 +25,7 @@ export default function Chat() {
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [usage, setUsage] = useState<Usage | null>(null);
   // The chat the user most recently clicked. If they click quickly, an older,
   // slower load must not replace the newer one.
   const latestOpen = useRef<number | null>(null);
@@ -33,11 +36,21 @@ export default function Chat() {
       .catch((error) => setError(messageOf(error)));
   }
 
-  // Load the saved chats once, when the page opens.
+  function refreshUsage() {
+    // Only informational, so a failure here shouldn't show an error.
+    getUsage()
+      .then(setUsage)
+      .catch(() => setUsage(null));
+  }
+
+  // Load the saved chats and today's allowance once, when the page opens.
   useEffect(() => {
     listConversations()
       .then(setConversations)
       .catch((error) => setError(messageOf(error)));
+    getUsage()
+      .then(setUsage)
+      .catch(() => setUsage(null));
   }, []);
 
   async function openConversation(id: number) {
@@ -101,6 +114,7 @@ export default function Chat() {
       setError(messageOf(error));
     } finally {
       setSending(false);
+      refreshUsage(); // every attempt counts, even one that failed
     }
   }
 
@@ -165,6 +179,12 @@ export default function Chat() {
             Send
           </button>
         </form>
+        {usage && (
+          <p className="text-xs text-zinc-500">
+            {Math.max(usage.limit - usage.used, 0)} of {usage.limit} messages
+            left today
+          </p>
+        )}
       </section>
     </div>
   );

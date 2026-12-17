@@ -70,7 +70,15 @@ to our project, `exp` in the future, `iat`/`auth_time` in the past, non-empty
 `conversations.owner_id`. Every chat route requires a valid token and only
 touches the caller's chats; others' chats return 404.
 
-Still missing before deploying publicly: a per-user limit on AI requests.
+## Daily message allowance
+
+Each person may send `DAILY_MESSAGE_LIMIT` chat messages per UTC day
+(default 30), so no one can use up the shared AI quota. The count lives in the
+`daily_usage` table (one row per person per day). `/chat` uses one message in a
+single upsert that only increments while below the limit, so simultaneous
+requests can't exceed it; at the limit it returns 429 without calling the AI.
+Every attempt counts, including failed ones. `GET /usage` returns
+`{used, limit}` for the page.
 
 ## Planned integrations
 

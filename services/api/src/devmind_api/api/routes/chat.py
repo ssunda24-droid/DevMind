@@ -20,8 +20,10 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from devmind_api.core.auth import CurrentUserDep
+from devmind_api.core.config import Settings, get_settings
 from devmind_api.db.database import SessionMaker, SessionMakerDep
 from devmind_api.db.models import Conversation, Message, utc_now
+from devmind_api.db.usage import use_one_message
 from devmind_api.integrations.auth.base import CurrentUser
 from devmind_api.integrations.llm.base import (
     ChatMessage,
@@ -154,12 +156,24 @@ async def chat(
     provider: Annotated[LLMProvider, Depends(get_llm_provider)],
     sessionmaker: SessionMakerDep,
     user: CurrentUserDep,
+    settings: Annotated[Settings, Depends(get_settings)],
 ) -> StreamingResponse:
     history = (
         await load_history(sessionmaker, request.conversation_id, user)
         if request.conversation_id is not None
         else []
     )
+
+    # Count this message against the person's daily allowance before using the
+    # AI. Checked after the chat lookup, so a wrong chat id doesn't use one up.
+    async with sessionmaker() as session:
+        allowed = await use_one_message(session, user.id, settings.daily_message_limit)
+    if not allowed:
+        raise HTTPException(
+            429,
+            f"You've used all {settings.daily_message_limit} messages for today. "
+            "Your allowance resets at midnight UTC.",
+        )
     question = ChatMessage(role="user", content=request.content)
     pieces = provider.stream_reply(SYSTEM_PROMPT, [*history, question])
 

@@ -9,7 +9,7 @@ from functools import lru_cache
 from importlib.metadata import version
 from typing import Annotated, Literal, Self
 
-from pydantic import SecretStr, field_validator, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 Environment = Literal["development", "test", "production"]
@@ -47,6 +47,10 @@ class Settings(BaseSettings):
     # Your Firebase project's id (Firebase console > Project settings). Login
     # tokens are only accepted if they were made for this project. Required.
     firebase_project_id: str | None = None
+
+    # How many chat messages each person may send per day (resets at midnight
+    # UTC). Protects the shared AI allowance from any single user.
+    daily_message_limit: int = Field(default=30, ge=1)
 
     @field_validator("cors_origins", mode="before")
     @classmethod

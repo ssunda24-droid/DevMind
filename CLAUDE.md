@@ -43,6 +43,10 @@ CI (`.github/workflows/ci.yml`) runs all of the above checks on every push and P
   `user: CurrentUserDep` (`core/auth.py`) and must filter by
   `owner_id == user.id`; someone else's item returns 404, not 403.
   `FIREBASE_PROJECT_ID` is required or the API won't start.
+- Each `/chat` call uses one of the person's daily messages (`db/usage.py`,
+  `DAILY_MESSAGE_LIMIT`) before the AI is called.
+- After `alembic revision --autogenerate`, run `uv run ruff check --fix` on the
+  new migration (the template uses older import styles).
 - Tests use the `client` and `settings` fixtures in `tests/conftest.py`; tests must
   not read a local `.env` (pass `_env_file=None`). Each test gets its own
   temporary database. `client` is signed in as Alice (`sign_in_as` switches

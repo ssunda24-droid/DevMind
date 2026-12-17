@@ -1,6 +1,6 @@
 """Database tables. Each class is a table; each attribute is a column."""
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 from sqlalchemy import ForeignKey, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
@@ -35,3 +35,13 @@ class Message(Base):
     role: Mapped[str] = mapped_column(String(20))  # "user" or "assistant"
     content: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(default=utc_now)
+
+
+class DailyUsage(Base):
+    """How many chat messages each person has sent on each day (UTC)."""
+
+    __tablename__ = "daily_usage"
+
+    user_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    day: Mapped[date] = mapped_column(primary_key=True)
+    count: Mapped[int]

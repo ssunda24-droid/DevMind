@@ -8,7 +8,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from devmind_api.api.routes import chat, conversations, health
+from devmind_api.api.routes import chat, conversations, health, usage
 from devmind_api.core.config import Settings, get_settings
 from devmind_api.db.migrate import run_migrations
 from devmind_api.integrations.auth.firebase import FirebaseTokenVerifier
@@ -52,6 +52,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(health.router)
     app.include_router(chat.router)
     app.include_router(conversations.router)
+    app.include_router(usage.router)
     return app
 
 

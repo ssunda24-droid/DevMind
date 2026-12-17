@@ -75,6 +75,13 @@ export async function deleteConversation(id: number): Promise<void> {
   await callApi(`/conversations/${id}`, { method: "DELETE" });
 }
 
+// Mirrors UsageResponse in services/api/src/devmind_api/api/routes/usage.py
+export type Usage = { used: number; limit: number };
+
+export async function getUsage(): Promise<Usage> {
+  return (await callApi("/usage")).json();
+}
+
 // Mirrors the events described in services/api/src/devmind_api/api/routes/chat.py
 type ChatEvent =
   | { type: "text"; text: string }

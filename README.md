@@ -110,4 +110,5 @@ checks above on every push to `main` and on every pull request.
 - [x] AI chat (fake and Groq providers)
 - [x] Saved conversations (SQLite)
 - [x] Sign in with Google (Firebase)
+- [x] Daily message limit per person
 - [ ] Integrations: agent engine, Elasticsearch, Redis, Firebase, Stripe
