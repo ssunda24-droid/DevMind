@@ -63,6 +63,7 @@ class TextPiece:
 @dataclass
 class Step:
     label: str  # shown to the person, e.g. "📄 Reading fastapi/fastapi/README.md"
+    wait: bool = False  # waiting for the AI, not using a tool
 
 
 @dataclass
@@ -128,7 +129,9 @@ async def run_agent(
                     raise
                 if wait > MAX_WAIT_SECONDS:
                     raise
-                yield Step(f"⏳ The AI is busy; waiting {math.ceil(wait)} seconds…")
+                yield Step(
+                    f"⏳ The AI is busy; waiting {math.ceil(wait)} seconds…", wait=True
+                )
                 await asyncio.sleep(wait)
         said_something = said_something or bool(text)
 

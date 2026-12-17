@@ -13,6 +13,8 @@ Backend (run from `services/api`):
 - Agent evals (real Groq + GitHub, uses quota; not in CI):
   `uv run python -m evals.run [--only <case> ...]`. Cases with hand-checked
   facts live in `evals/cases.py`; check facts that last, never line numbers.
+- Usage report (answer costs, outcomes, repeated questions):
+  `uv run python -m devmind_api.db.report [--days 7]`
 
 Frontend (run from `apps/web`):
 - Install: `npm install`
@@ -48,7 +50,9 @@ CI (`.github/workflows/ci.yml`) runs all of the above checks on every push and P
   `FIREBASE_PROJECT_ID` is required or the API won't start.
 - Each `/chat` call uses one of the person's daily messages (`db/usage.py`,
   `DAILY_MESSAGE_LIMIT`) before the AI is called. With the agent, every
-  AI call in the loop uses one.
+  AI call in the loop uses one. Every answer, also failed or stopped ones,
+  saves an `answer_stats` row (`db/stats.py`); the question is kept only as
+  a hash.
 - The agent lives in `agents/`: `loop.py` (`run_agent`, our own loop, at most
   `AGENT_MAX_STEPS` tool rounds) and `tools.py` (tools built from Pydantic
   input models). Tool errors are returned to the AI as text, not raised.

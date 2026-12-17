@@ -9,7 +9,8 @@ before answering. It is sent as one JSON object per line:
     {"type": "error", "message": "..."}         something broke partway through
 
 The question and the answer are saved together, only once the answer is
-complete. If anything fails, nothing is saved.
+complete. If anything fails, nothing is saved. Either way, the numbers about
+the answer (AI calls, steps, time, how it ended) are saved (db/stats.py).
 """
 
 import json
@@ -36,6 +37,7 @@ from devmind_api.core.auth import CurrentUserDep
 from devmind_api.core.config import Settings, get_settings
 from devmind_api.db.database import SessionMaker, SessionMakerDep
 from devmind_api.db.models import Conversation, Message, utc_now
+from devmind_api.db.stats import AnswerTally
 from devmind_api.db.usage import use_one_message
 from devmind_api.integrations.auth.base import CurrentUser
 from devmind_api.integrations.llm.base import (
@@ -169,6 +171,24 @@ async def stream_events(
     sessionmaker: SessionMaker,
     user: CurrentUser,
     request: ChatRequest,
+    tally: AnswerTally,
+) -> AsyncIterator[str]:
+    try:
+        async for line in answer_lines(first, rest, sessionmaker, user, request, tally):
+            yield line
+    finally:
+        # Also runs when the person stops the answer (tally.outcome stays
+        # "stopped"): the request is cancelled and this generator closed.
+        await tally.save(sessionmaker)
+
+
+async def answer_lines(
+    first: AgentEvent,
+    rest: AsyncIterator[AgentEvent],
+    sessionmaker: SessionMaker,
+    user: CurrentUser,
+    request: ChatRequest,
+    tally: AnswerTally,
 ) -> AsyncIterator[str]:
     async def all_events() -> AsyncIterator[AgentEvent]:
         yield first
@@ -184,12 +204,19 @@ async def stream_events(
                 continue
             if isinstance(event, TextPiece):
                 answer += event.text
+                tally.answer_chars = len(answer)
+            elif event.wait:
+                tally.waits += 1
+            else:
+                tally.tool_steps += 1
             yield to_event_line(event)
     except LLMError as error:
+        tally.outcome = "error"
         _, message = explain(error)
         yield to_line(type="error", message=message)
         return
     except AllowanceUsedUp:
+        tally.outcome = "limit"
         yield to_line(
             type="error",
             message="You've used all your messages for today, so I had to stop "
@@ -200,9 +227,12 @@ async def stream_events(
     conversation_id = await save_exchange(
         sessionmaker, user, request.conversation_id, request.content, answer, sources
     )
+    tally.conversation_id = conversation_id
     if conversation_id is None:
+        tally.outcome = "deleted"
         yield to_line(type="error", message="This chat was deleted.")
     else:
+        tally.outcome = "done"
         yield to_line(
             type="done",
             conversation_id=conversation_id,
@@ -236,10 +266,22 @@ async def chat(
             "Your allowance resets at midnight UTC.",
         )
 
+    tally = AnswerTally(
+        owner_id=user.id,
+        model=settings.groq_model if settings.llm_provider == "groq" else "fake",
+        question=request.content,
+        follow_up=request.conversation_id is not None,
+        conversation_id=request.conversation_id,
+    )
+
     async def allow_ai_call() -> bool:
         # Every further AI call the agent makes uses one more daily message.
         async with sessionmaker() as session:
-            return await use_one_message(session, user.id, settings.daily_message_limit)
+            allowed = await use_one_message(
+                session, user.id, settings.daily_message_limit
+            )
+        tally.ai_calls += allowed
+        return allowed
 
     question = ChatMessage(role="user", content=request.content)
     events = run_agent(
@@ -256,9 +298,11 @@ async def chat(
     try:
         first = await anext(events)
     except LLMError as error:
+        tally.outcome = "error"
+        await tally.save(sessionmaker)
         status, message = explain(error)
         raise HTTPException(status, message) from error
     return StreamingResponse(
-        stream_events(first, events, sessionmaker, user, request),
+        stream_events(first, events, sessionmaker, user, request, tally),
         media_type="application/x-ndjson",
     )

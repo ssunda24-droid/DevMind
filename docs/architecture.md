@@ -80,6 +80,22 @@ requests can't exceed it; at the limit it returns 429 without calling the AI.
 Every attempt counts, including failed ones. `GET /usage` returns
 `{used, limit}` for the page.
 
+## Answer stats
+
+Every `/chat` answer saves one `answer_stats` row (`db/stats.py`): AI calls
+(daily messages used), tool steps, waits for Groq, seconds, answer length, the
+model, and how it ended (`done`, `stopped`, `error`, `limit`, `deleted`). The
+row is saved even when the person presses Stop: the request is then being
+cancelled, so the save runs in a shielded cancel scope. Rows outlive deleted
+chats (no foreign key).
+
+The question is stored only as a SHA-256 hash of its words in lower case, so
+repeats can be counted without another copy of what people asked.
+`python -m devmind_api.db.report` sums up the last days, including how many
+new-chat questions were asked before word for word: the number that decides
+whether an answer cache is worth building. Follow-ups are left out of that
+count, since their meaning depends on the chat.
+
 ## Agent: GitHub code explorer
 
 `/chat` runs a small agent loop of our own (`agents/loop.py`, no framework).
