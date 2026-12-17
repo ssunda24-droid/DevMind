@@ -31,3 +31,6 @@ build/
 # --- Local databases (services/api/devmind.db) ---
 *.db
 *.db-journal
+
+# --- Evaluation run results (services/api/evals/results) ---
+services/api/evals/results/

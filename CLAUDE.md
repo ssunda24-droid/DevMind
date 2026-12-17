@@ -9,7 +9,10 @@ Backend (run from `services/api`):
 - Install: `uv sync`
 - Run: `uv run uvicorn devmind_api.main:app --reload` (port 8000)
 - Test: `uv run pytest`
-- Lint/format: `uv run ruff check src tests` and `uv run ruff format src tests`
+- Lint/format: `uv run ruff check src tests evals` and `uv run ruff format src tests evals`
+- Agent evals (real Groq + GitHub, uses quota; not in CI):
+  `uv run python -m evals.run [--only <case> ...]`. Cases with hand-checked
+  facts live in `evals/cases.py`; check facts that last, never line numbers.
 
 Frontend (run from `apps/web`):
 - Install: `npm install`
