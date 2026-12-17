@@ -35,15 +35,26 @@ CASES = [
         all_of=["3.11"],
     ),
     Case(
-        name="default_in_long_file",
+        name="check_in_long_file",
         questions=[
             (
-                "In fastapi/fastapi, what is the default value of the `prefix` "
-                "parameter of APIRouter.include_router in fastapi/routing.py?"
+                "In fastapi/fastapi, what does APIRouter.include_router in "
+                "fastapi/routing.py check about the `router` argument before "
+                "including it?"
             )
         ],
-        why="Reach the right place in a file of 4,000+ lines.",
-        any_of=['""', "''", "empty string"],
+        # Replaced "default of `prefix`" on 2026-12-17: __init__ has the same
+        # default, so reading the wrong method still passed. Only include_router
+        # has these checks.
+        why="Reach the right method in a file of ~7,000 lines.",
+        all_of=["itself"],
+        any_of=[
+            "already includes",
+            "already contains",
+            "_contains_router",
+            "cycle",
+            "circular",
+        ],
     ),
     Case(
         name="imports_no_guessing",

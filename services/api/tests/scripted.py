@@ -44,6 +44,18 @@ FILES = {
     ],
     "src": [{"name": "app.py", "path": "src/app.py", "type": "file", "size": 9}],
     "README.md": "\n".join(f"line {n}" for n in range(1, 401)),
+    "src/app.py": "\n".join(
+        [
+            "from starlette import status",  # 1
+            "from starlette.routing import Route",  # 2
+            "import os",
+            "",
+            "from starlette.types import Scope",  # 5: grouped with 1-2
+            *[""] * 10,
+            "from Starlette.legacy import old",  # 16: only matches ignoring case
+            "    x = 'a long line' " + "y" * 300,  # 17
+        ]
+    ),
 }
 
 

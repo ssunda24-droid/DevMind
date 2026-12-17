@@ -85,7 +85,8 @@ Every attempt counts, including failed ones. `GET /usage` returns
 `/chat` runs a small agent loop of our own (`agents/loop.py`, no framework).
 The AI is offered tools (`agents/tools.py`) that read public GitHub
 repositories through `integrations/github.py`: `list_files(repo, path)`,
-`read_file(repo, path, start_line)` and, only when `GITHUB_TOKEN` is set
+`read_file(repo, path, start_line, find)`, `grep_file(repo, path, text)` and,
+only when `GITHUB_TOKEN` is set
 (GitHub requires one for it), `search_code(repo, query)`. Search is kept to
 the asked repository (`repo:`/`org:`/`user:` words are removed), and GitHub
 allows about 10 searches a minute. Each round:
@@ -108,6 +109,10 @@ whole conversation, so the agent keeps it small:
 - `read_file` returns 80 lines (at most 4,000 characters) at a time; its
   `find` input jumps to the first line containing some text, so a function in
   a long file takes one step instead of many pages.
+- `grep_file` returns every line of a file that contains some text (at most
+  40, each cut to 200 characters), e.g. all of a file's imports in one step.
+  Its matching lines are cited, nearby matches grouped into one range, unless
+  they are scattered (more than 5 groups): then they are only a map.
 - Search results are short: 5 files with one snippet each.
 - Before each call, long tool results older than the newest two are replaced
   by a short note (`compact` in `loop.py`); the AI can call the tool again.

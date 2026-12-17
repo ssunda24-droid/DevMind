@@ -155,8 +155,8 @@ async def run_agent(
             label, result = await run_tool(tools_by_name, call)
             if label:
                 yield Step(label)
-            if result.source:
-                yield Cite(result.source)
+            for source in result.sources:
+                yield Cite(source)
             content = result.text
             key = call_key(call)
             if key in calls_made:

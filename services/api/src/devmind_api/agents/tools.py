@@ -12,6 +12,11 @@ from devmind_api.core.config import Settings, get_settings
 from devmind_api.integrations.github import GitHubClient, GitHubError
 from devmind_api.integrations.llm.base import ToolSpec
 
+# grep_file's matches are cited only if they fall in this many groups or
+# fewer; matches scattered over a file (e.g. a common word) would bury the
+# list of sources under one-line entries.
+MAX_CITED_GROUPS = 5
+
 REPO = Field(description='Repository as "owner/name", e.g. "fastapi/fastapi"')
 
 
@@ -44,10 +49,20 @@ class ReadFileInput(BaseModel):
     )
 
 
+class GrepFileInput(BaseModel):
+    repo: str = REPO
+    path: str = Field(description='File to look in, e.g. "fastapi/routing.py"')
+    text: str = Field(
+        min_length=1,
+        max_length=200,
+        description='Text the lines must contain, e.g. "from starlette" or "def "',
+    )
+
+
 @dataclass(frozen=True)
 class ToolResult:
     text: str  # what the AI is given
-    source: Source | None = None  # what the tool read, to cite in the answer
+    sources: tuple[Source, ...] = ()  # what the tool showed, to cite
 
 
 @dataclass(frozen=True)
@@ -98,7 +113,20 @@ def github_tools(client: GitHubClient, can_search: bool = False) -> list[Tool]:
             start_line=part.first_line,
             end_line=part.last_line,
         )
-        return ToolResult(part.text, source)
+        return ToolResult(part.text, (source,))
+
+    async def grep_file(args: GrepFileInput) -> ToolResult:
+        try:
+            found = await client.grep_file(args.repo, args.path, args.text)
+        except GitHubError as error:
+            return ToolResult(f"Error: {error}")
+        if len(found.ranges) > MAX_CITED_GROUPS:
+            return ToolResult(found.text)  # scattered matches: a map, not reading
+        sources = tuple(
+            Source(repo=found.repo, path=found.path, start_line=a, end_line=b)
+            for a, b in found.ranges
+        )
+        return ToolResult(found.text, sources)
 
     tools = [
         Tool(
@@ -126,6 +154,17 @@ def github_tools(client: GitHubClient, can_search: bool = False) -> list[Tool]:
                     else ""
                 )
             ),
+        ),
+        Tool(
+            name="grep_file",
+            description="Show every line of one file that contains some text, "
+            "with line numbers (like grep -n). Use it to collect all the places "
+            "something appears in a long file, e.g. every import from a package "
+            "or every function definition, in one step instead of reading page "
+            "by page.",
+            input_model=GrepFileInput,
+            run=grep_file,
+            label=lambda a: f"🔍 Finding “{a.text}” in {a.repo}/{a.path}",
         ),
     ]
     if can_search:

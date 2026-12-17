@@ -53,8 +53,13 @@ def test_search_is_only_offered_with_a_token() -> None:
         client = GitHubClient(transport=fake_github())
         return [tool.name for tool in github_tools(client, can_search)]
 
-    assert names(can_search=False) == ["list_files", "read_file"]
-    assert names(can_search=True) == ["list_files", "read_file", "search_code"]
+    assert names(can_search=False) == ["list_files", "read_file", "grep_file"]
+    assert names(can_search=True) == [
+        "list_files",
+        "read_file",
+        "grep_file",
+        "search_code",
+    ]
 
 
 def test_search_results_go_to_the_ai_but_are_not_cited() -> None:
@@ -82,7 +87,11 @@ def test_answers_directly_when_no_tool_is_needed() -> None:
 
     assert run(provider) == [TextPiece("Hello"), TextPiece(" there")]
     assert len(provider.received) == 1
-    assert {t.name for t in provider.received[0][1]} == {"list_files", "read_file"}
+    assert {t.name for t in provider.received[0][1]} == {
+        "list_files",
+        "read_file",
+        "grep_file",
+    }
 
 
 def test_runs_a_tool_and_gives_the_result_back_to_the_ai() -> None:
@@ -281,3 +290,37 @@ def test_long_waits_are_not_attempted() -> None:
 
     with pytest.raises(LLMRateLimitError):
         run(provider)
+
+
+def test_grep_file_cites_each_group_of_matching_lines() -> None:
+    provider = ScriptedProvider(
+        [call("grep_file", repo="owner/repo", path="src/app.py", text="tarlette")],
+        ["Answer."],
+    )
+
+    events = run(provider)
+
+    assert Step("🔍 Finding “tarlette” in owner/repo/src/app.py") in events
+    cites = [e.source for e in events if isinstance(e, Cite)]
+    assert cites == [
+        Source(repo="owner/repo", path="src/app.py", start_line=1, end_line=5),
+        Source(repo="owner/repo", path="src/app.py", start_line=16, end_line=16),
+    ]
+    result = provider.received[1][0][-1]
+    assert isinstance(result, ToolResultMessage)
+    assert "16: from Starlette.legacy import old" in result.content
+
+
+def test_grep_file_scattered_over_a_file_is_not_cited() -> None:
+    # "5" is in lines 5, 15, 25, 35, 45, 50-59, 65, ...: many separate groups.
+    provider = ScriptedProvider(
+        [call("grep_file", repo="owner/repo", path="README.md", text="5")],
+        ["Answer."],
+    )
+
+    events = run(provider)
+
+    assert not [e for e in events if isinstance(e, Cite)]
+    result = provider.received[1][0][-1]
+    assert isinstance(result, ToolResultMessage)
+    assert "15: line 15" in result.content  # the AI still sees the lines

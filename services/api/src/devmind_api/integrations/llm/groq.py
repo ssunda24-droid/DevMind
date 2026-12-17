@@ -167,9 +167,15 @@ class GroqProvider:
             raise LLMError("Groq sent a reply we could not understand") from error
 
 
+# Groq checks the AI's output itself and stops the reply with one of these when
+# a tool call is wrong ("tool_use_failed": inputs don't match the schema) or
+# can't be read at all ("output_parse_failed", e.g. plain text where a tool
+# call should be). Both are the AI's mistakes, which it can correct.
+REJECTED_OUTPUT = {"tool_use_failed", "output_parse_failed"}
+
+
 def raise_tool_call_error(error: object) -> None:
-    """Groq checks tool calls against the tool's schema itself. If the AI got
-    the inputs wrong, it stops the reply with code "tool_use_failed"; raise
-    LLMToolCallError so the agent can tell the AI and let it try again."""
-    if isinstance(error, dict) and error.get("code") == "tool_use_failed":
+    """Raise LLMToolCallError if Groq rejected the AI's tool call, so the agent
+    can tell the AI and let it try again."""
+    if isinstance(error, dict) and error.get("code") in REJECTED_OUTPUT:
         raise LLMToolCallError(str(error.get("message", "invalid tool call")))

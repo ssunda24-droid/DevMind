@@ -168,3 +168,50 @@ def test_find_ignores_case_if_needed_and_explains_a_miss() -> None:
 
     with pytest.raises(GitHubError, match="'zebra' does not appear"):
         run(client().read_file("owner/repo", "README.md", find="zebra"))
+
+
+def test_grep_file_shows_every_matching_line_and_groups_nearby_ones() -> None:
+    found = run(client().grep_file("owner/repo", "src/app.py", "from starlette"))
+
+    assert found.text.splitlines() == [
+        (
+            "3 lines of owner/repo/src/app.py (17 lines) contain 'from starlette'. "
+            "To see code around a line, read_file with start_line:"
+        ),
+        "1: from starlette import status",
+        "2: from starlette.routing import Route",
+        "5: from starlette.types import Scope",
+    ]
+    assert found.ranges == [(1, 5)]  # 1, 2 and 5 are close: one range to cite
+
+
+def test_grep_file_ignores_case_only_if_nothing_else_matches() -> None:
+    found = run(client().grep_file("owner/repo", "src/app.py", "STARLETTE.LEGACY"))
+
+    assert "(ignoring case)" in found.text
+    assert found.text.splitlines()[1] == "16: from Starlette.legacy import old"
+    assert found.ranges == [(16, 16)]
+
+
+def test_grep_file_cuts_long_lines_and_limits_matches() -> None:
+    long_line = run(client().grep_file("owner/repo", "src/app.py", "a long line"))
+    assert long_line.text.splitlines()[1].endswith("…")
+    assert len(long_line.text.splitlines()[1]) <= 205
+
+    many = run(client().grep_file("owner/repo", "README.md", "line"))
+    lines = many.text.splitlines()
+    assert lines[0].startswith(
+        "400 lines of owner/repo/README.md (400 lines) contain 'line'; "
+        "showing the first 40. Use longer text to narrow it."
+    )
+    assert len(lines) == 41
+    assert many.ranges == [(1, 40)]
+
+
+def test_grep_file_explains_misses_and_bad_inputs() -> None:
+    with pytest.raises(GitHubError, match="No line of 'src/app.py' contains 'zebra'"):
+        run(client().grep_file("owner/repo", "src/app.py", "zebra"))
+    with pytest.raises(GitHubError, match="Give some text"):
+        run(client().grep_file("owner/repo", "src/app.py", "  "))
+    with pytest.raises(GitHubError, match="is a folder"):
+        run(client().grep_file("owner/repo", "src", "x"))

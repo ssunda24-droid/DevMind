@@ -1,4 +1,5 @@
-"""Reads public GitHub repositories: list a folder, read a file, search code.
+"""Reads public GitHub repositories: list a folder, read a file, find lines in
+a file, search code.
 
 Problems come back as GitHubError with a plain explanation, which the agent
 passes to the AI so it can try something else.
@@ -20,6 +21,11 @@ MAX_CHARS = 4_000
 # Search results are kept short: the AI is sent them again on every later step.
 SEARCH_RESULTS = 5  # files shown per search
 SNIPPET_CHARS = 200  # one matching snippet per file, cut to this length
+# grep_file: matching lines shown, each cut to LINE_CHARS; nearby matches
+# (at most GROUP_GAP lines apart) are cited as one range.
+MAX_MATCHES = 40
+LINE_CHARS = 200
+GROUP_GAP = 3
 # Search qualifiers that would widen a search beyond the asked repository.
 SCOPE_QUALIFIER = re.compile(r"\b(?:repo|org|user):\S*", re.IGNORECASE)
 
@@ -33,6 +39,17 @@ class FilePart:
     path: str
     first_line: int
     last_line: int
+
+
+@dataclass(frozen=True)
+class FileMatches:
+    """Lines of a file that contain some text: the text for the AI, and the
+    ranges of lines it showed (nearby matches grouped), to cite."""
+
+    text: str
+    repo: str
+    path: str
+    ranges: list[tuple[int, int]]
 
 
 class GitHubError(Exception):
@@ -54,6 +71,18 @@ def find_line(lines: list[str], find: str, path: str) -> int:
             if match(line):
                 return max(1, number - 5)
     raise GitHubError(f"'{find}' does not appear in '{path}'.")
+
+
+def group_lines(numbers: list[int]) -> list[tuple[int, int]]:
+    """[110, 111, 113, 300] -> [(110, 113), (300, 300)]: line numbers at most
+    GROUP_GAP apart become one range."""
+    ranges: list[tuple[int, int]] = []
+    for number in numbers:
+        if ranges and number - ranges[-1][1] <= GROUP_GAP:
+            ranges[-1] = (ranges[-1][0], number)
+        else:
+            ranges.append((number, number))
+    return ranges
 
 
 def check_repo(repo: str) -> None:
@@ -189,11 +218,8 @@ class GitHubClient:
         where = f"{repo}/{path}" if path else repo
         return f"Contents of {where}:\n" + ("\n".join(lines) or "(empty)")
 
-    async def read_file(
-        self, repo: str, path: str, start_line: int = 1, find: str | None = None
-    ) -> FilePart:
-        """Read LINES_PER_READ lines from `start_line`, or, if `find` is given,
-        from a few lines before the first line that contains it."""
+    async def _lines(self, repo: str, path: str) -> tuple[str, list[str]]:
+        """Download a text file: its cleaned path and its lines."""
         path = clean_path(path)
         if not path:
             raise GitHubError("Give the path of a file to read.")
@@ -210,8 +236,14 @@ class GitHubClient:
             text = response.content.decode("utf-8")
         except UnicodeDecodeError as error:
             raise GitHubError(f"'{path}' is not a text file.") from error
+        return path, text.splitlines()
 
-        lines = text.splitlines()
+    async def read_file(
+        self, repo: str, path: str, start_line: int = 1, find: str | None = None
+    ) -> FilePart:
+        """Read LINES_PER_READ lines from `start_line`, or, if `find` is given,
+        from a few lines before the first line that contains it."""
+        path, lines = await self._lines(repo, path)
         if find:
             start_line = find_line(lines, find, path)
         if start_line > max(len(lines), 1):
@@ -236,4 +268,47 @@ class GitHubClient:
             path=path,
             first_line=start_line,
             last_line=last,  # less than first_line for an empty file
+        )
+
+    async def grep_file(self, repo: str, path: str, text: str) -> FileMatches:
+        """Every line of a file that contains `text` (exact case; if none do,
+        any case), with line numbers: like `grep -n`."""
+        if not text.strip():
+            raise GitHubError("Give some text to look for.")
+        path, lines = await self._lines(repo, path)
+        numbers = [n for n, line in enumerate(lines, start=1) if text in line]
+        any_case = not numbers
+        if any_case:
+            numbers = [
+                n
+                for n, line in enumerate(lines, start=1)
+                if text.lower() in line.lower()
+            ]
+        if not numbers:
+            raise GitHubError(f"No line of '{path}' contains '{text}'.")
+
+        shown: list[str] = []
+        size = 0
+        for number in numbers[:MAX_MATCHES]:
+            line = lines[number - 1].strip()
+            if len(line) > LINE_CHARS:
+                line = line[: LINE_CHARS - 1] + "…"
+            line = f"{number}: {line}"
+            if size + len(line) > MAX_CHARS and shown:
+                break
+            shown.append(line)
+            size += len(line) + 1
+
+        count = "1 line" if len(numbers) == 1 else f"{len(numbers)} lines"
+        header = f"{count} of {repo}/{path} ({len(lines)} lines) contain '{text}'" + (
+            " (ignoring case)" if any_case else ""
+        )
+        if len(shown) < len(numbers):
+            header += f"; showing the first {len(shown)}. Use longer text to narrow it"
+        header += ". To see code around a line, read_file with start_line:"
+        return FileMatches(
+            text=header + "\n" + "\n".join(shown),
+            repo=repo,
+            path=path,
+            ranges=group_lines(numbers[: len(shown)]),
         )

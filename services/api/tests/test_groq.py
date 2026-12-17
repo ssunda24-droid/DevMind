@@ -204,6 +204,22 @@ def test_rejected_tool_call_before_the_reply_is_reported_as_such() -> None:
         ask(handler)
 
 
+def test_unreadable_output_is_reported_as_a_rejected_tool_call() -> None:
+    # Seen live on 2026-12-17: the AI wrote plain text where a call should be.
+    error = {
+        "message": "Parsing failed. The model generated output that could not "
+        "be parsed.",
+        "type": "invalid_request_error",
+        "code": "output_parse_failed",
+    }
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        return groq_sends(json.dumps({"error": error}))
+
+    with pytest.raises(LLMToolCallError, match="Parsing failed"):
+        ask(handler)
+
+
 def test_other_bad_requests_are_ordinary_errors() -> None:
     def handler(request: httpx2.Request) -> httpx2.Response:
         return httpx2.Response(400, json={"error": {"code": "something_else"}})
