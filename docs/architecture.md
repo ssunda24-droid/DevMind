@@ -80,15 +80,35 @@ requests can't exceed it; at the limit it returns 429 without calling the AI.
 Every attempt counts, including failed ones. `GET /usage` returns
 `{used, limit}` for the page.
 
+## Agent: GitHub code explorer
+
+`/chat` runs a small agent loop of our own (`agents/loop.py`, no framework).
+The AI is offered two tools (`agents/tools.py`): `list_files(repo, path)` and
+`read_file(repo, path, start_line)`, which read public GitHub repositories
+through `integrations/github.py`. Each round:
+
+1. Ask the AI (each AI call uses one daily message; if none are left, the
+   run stops with an error and nothing is saved).
+2. If it answers in text, stream the text and stop.
+3. If it asks for tools, run them, stream a `step` event (e.g.
+   `📄 Reading owner/repo/README.md`), add the results to the conversation,
+   and go back to 1.
+
+After `AGENT_MAX_STEPS` rounds the AI is asked once more without tools, so it
+must answer. Tool mistakes (unknown tool, bad inputs, missing file) go back
+to the AI as results so it can correct itself. Files are read 150 lines at a
+time to keep requests within Groq's token limits; when Groq says it is busy
+for 30 s or less, the loop waits and retries once. Only the final text is
+saved; tool steps are shown live but not stored.
+
 ## Planned integrations
 
-Each integration will be a module under `services/api/app/integrations/`
+Each integration will be a module under `services/api/src/devmind_api/integrations/`
 behind a small interface, injected with FastAPI `Depends`, and configured
 through new settings fields. Existing routes won't need to change.
 
 | Integration              | Purpose                          |
 |--------------------------|----------------------------------|
-| Agent engine             | May become `services/agent-engine` |
 | Elasticsearch            | Search / retrieval               |
 | Redis                    | Caching, queues, rate limiting   |
 | Firebase                 | Authentication                   |

@@ -85,18 +85,21 @@ export async function getUsage(): Promise<Usage> {
 // Mirrors the events described in services/api/src/devmind_api/api/routes/chat.py
 type ChatEvent =
   | { type: "text"; text: string }
+  | { type: "step"; label: string } // the agent is using a tool
   | { type: "done"; conversation_id: number }
   | { type: "error"; message: string };
 
 const CUT_OFF = "The reply was cut off. Please try again.";
 
 // Adds a message to a conversation (or starts a new one when conversationId is
-// null) and calls onText with each piece of the reply as it arrives.
+// null) and calls onText with each piece of the reply as it arrives, and
+// onStep each time the agent uses a tool (e.g. "📄 Reading owner/repo/README.md").
 // Returns the conversation's id once the reply is complete and saved.
 export async function streamChat(
   conversationId: number | null,
   content: string,
   onText: (text: string) => void,
+  onStep: (label: string) => void = () => {},
 ): Promise<number> {
   const response = await callApi("/chat", {
     method: "POST",
@@ -125,7 +128,8 @@ export async function streamChat(
       const event: ChatEvent = JSON.parse(line);
       if (event.type === "done") return event.conversation_id;
       if (event.type === "error") throw new Error(event.message);
-      onText(event.text);
+      if (event.type === "step") onStep(event.label);
+      else onText(event.text);
     }
   }
 }

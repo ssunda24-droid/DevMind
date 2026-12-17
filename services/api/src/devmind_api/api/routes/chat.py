@@ -1,7 +1,9 @@
-"""Chat endpoint: adds a message to a conversation and streams back the AI's reply.
+"""Chat endpoint: adds a message to a conversation and streams back the reply.
 
-The reply is sent as one JSON object per line:
+The reply comes from the agent, which may use tools (e.g. read GitHub code)
+before answering. It is sent as one JSON object per line:
     {"type": "text", "text": "Hel"}             a piece of the answer (many)
+    {"type": "step", "label": "📄 Reading …"}   the agent used a tool
     {"type": "done", "conversation_id": 7}      complete, and saved
     {"type": "error", "message": "..."}         something broke partway through
 
@@ -19,6 +21,8 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
+from devmind_api.agents.loop import AgentEvent, AllowanceUsedUp, TextPiece, run_agent
+from devmind_api.agents.tools import Tool, get_tools
 from devmind_api.core.auth import CurrentUserDep
 from devmind_api.core.config import Settings, get_settings
 from devmind_api.db.database import SessionMaker, SessionMakerDep
@@ -40,7 +44,13 @@ router = APIRouter(tags=["chat"])
 
 SYSTEM_PROMPT = (
     "You are DevMind, a friendly assistant for software developers. "
-    "Answer clearly and briefly, in plain text without Markdown formatting."
+    "Answer clearly and briefly, in plain text without Markdown formatting.\n\n"
+    "You can explore public GitHub repositories with the list_files and "
+    "read_file tools. Use them when a question is about a specific repository's "
+    "code: start with list_files to see the layout, read only the files you "
+    "need, and mention the file paths your answer is based on. If a tool "
+    "returns an error, adjust and try again. For general programming "
+    "questions, answer directly without tools."
 )
 
 # How many earlier messages the AI sees. Even, so it starts with a user message.
@@ -123,22 +133,40 @@ async def save_exchange(
     return conversation.id
 
 
+def to_event_line(event: AgentEvent) -> str:
+    if isinstance(event, TextPiece):
+        return to_line(type="text", text=event.text)
+    return to_line(type="step", label=event.label)
+
+
 async def stream_events(
-    first: str,
-    rest: AsyncIterator[str],
+    first: AgentEvent,
+    rest: AsyncIterator[AgentEvent],
     sessionmaker: SessionMaker,
     user: CurrentUser,
     request: ChatRequest,
 ) -> AsyncIterator[str]:
-    answer = first
+    async def all_events() -> AsyncIterator[AgentEvent]:
+        yield first
+        async for event in rest:
+            yield event
+
+    answer = ""
     try:
-        yield to_line(type="text", text=first)
-        async for text in rest:
-            answer += text
-            yield to_line(type="text", text=text)
+        async for event in all_events():
+            if isinstance(event, TextPiece):
+                answer += event.text
+            yield to_event_line(event)
     except LLMError as error:
         _, message = explain(error)
         yield to_line(type="error", message=message)
+        return
+    except AllowanceUsedUp:
+        yield to_line(
+            type="error",
+            message="You've used all your messages for today, so I had to stop "
+            "before finishing. Your allowance resets at midnight UTC.",
+        )
         return
 
     conversation_id = await save_exchange(
@@ -157,6 +185,7 @@ async def chat(
     sessionmaker: SessionMakerDep,
     user: CurrentUserDep,
     settings: Annotated[Settings, Depends(get_settings)],
+    tools: Annotated[list[Tool], Depends(get_tools)],
 ) -> StreamingResponse:
     history = (
         await load_history(sessionmaker, request.conversation_id, user)
@@ -174,17 +203,30 @@ async def chat(
             f"You've used all {settings.daily_message_limit} messages for today. "
             "Your allowance resets at midnight UTC.",
         )
-    question = ChatMessage(role="user", content=request.content)
-    pieces = provider.stream_reply(SYSTEM_PROMPT, [*history, question])
 
-    # Wait for the first piece before answering. Most failures (bad key, limit
+    async def allow_ai_call() -> bool:
+        # Every further AI call the agent makes uses one more daily message.
+        async with sessionmaker() as session:
+            return await use_one_message(session, user.id, settings.daily_message_limit)
+
+    question = ChatMessage(role="user", content=request.content)
+    events = run_agent(
+        provider,
+        SYSTEM_PROMPT,
+        [*history, question],
+        tools,
+        settings.agent_max_steps,
+        allow_ai_call,
+    )
+
+    # Wait for the first event before answering. Most failures (bad key, limit
     # reached) happen here, while we can still send a proper error status.
     try:
-        first = await anext(pieces)
+        first = await anext(events)
     except LLMError as error:
         status, message = explain(error)
         raise HTTPException(status, message) from error
     return StreamingResponse(
-        stream_events(first, pieces, sessionmaker, user, request),
+        stream_events(first, events, sessionmaker, user, request),
         media_type="application/x-ndjson",
     )

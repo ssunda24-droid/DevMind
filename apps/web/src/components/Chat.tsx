@@ -24,6 +24,8 @@ export default function Chat() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
+  // What the agent is doing right now (shown only while it works; not saved).
+  const [steps, setSteps] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [usage, setUsage] = useState<Usage | null>(null);
   // The chat the user most recently clicked. If they click quickly, an older,
@@ -97,13 +99,19 @@ export default function Chat() {
     setDraft("");
     setError(null);
     setSending(true);
+    setSteps([]);
 
     try {
       let reply = "";
-      const id = await streamChat(activeId, text, (piece) => {
-        reply += piece;
-        setMessages([...withQuestion, { role: "assistant", content: reply }]);
-      });
+      const id = await streamChat(
+        activeId,
+        text,
+        (piece) => {
+          reply += piece;
+          setMessages([...withQuestion, { role: "assistant", content: reply }]);
+        },
+        (label) => setSteps((previous) => [...previous, label]),
+      );
       setActiveId(id); // a new chat now has an id
       refreshList(); // new title, and this chat moves to the top
     } catch (error) {
@@ -114,6 +122,7 @@ export default function Chat() {
       setError(messageOf(error));
     } finally {
       setSending(false);
+      setSteps([]);
       refreshUsage(); // every attempt counts, even one that failed
     }
   }
@@ -150,6 +159,13 @@ export default function Chat() {
               {message.content}
             </p>
           ))}
+          {sending && steps.length > 0 && (
+            <ul className="flex flex-col gap-1 text-sm text-zinc-500">
+              {steps.map((step, index) => (
+                <li key={index}>{step}</li>
+              ))}
+            </ul>
+          )}
           {sending && messages.at(-1)?.role === "user" && (
             <p className="text-zinc-500">Thinking…</p>
           )}

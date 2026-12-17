@@ -107,3 +107,73 @@ def test_network_failure() -> None:
 
     with pytest.raises(LLMError):
         ask(handler)
+
+
+def test_tools_are_offered_and_tool_calls_are_returned() -> None:
+    from devmind_api.integrations.llm.base import ToolCall, ToolSpec
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        body = json.loads(request.content)
+        assert body["tools"][0]["function"]["name"] == "read_file"
+        assert body["tool_choice"] == "auto"
+        # Groq may send one tool call split across several events.
+        return groq_sends(
+            '{"choices": [{"delta": {"tool_calls": [{"index": 0, "id": "call_1",'
+            ' "function": {"name": "read_file", "arguments": "{\\"path\\": "}}]}}]}',
+            '{"choices": [{"delta": {"tool_calls": [{"index": 0,'
+            ' "function": {"arguments": "\\"a.py\\"}"}}]},'
+            ' "finish_reason": "tool_calls"}]}',
+            DONE,
+        )
+
+    provider = GroqProvider("k", "m", transport=httpx2.MockTransport(handler))
+    spec = ToolSpec(name="read_file", description="d", parameters={"type": "object"})
+
+    async def collect():
+        return [
+            item
+            async for item in provider.stream_reply(
+                "s", [ChatMessage(role="user", content="hi")], [spec]
+            )
+        ]
+
+    assert asyncio.run(collect()) == [
+        ToolCall(id="call_1", name="read_file", arguments='{"path": "a.py"}')
+    ]
+
+
+def test_tool_turns_are_sent_in_groqs_format() -> None:
+    from devmind_api.integrations.llm.base import (
+        ToolCall,
+        ToolCallsMessage,
+        ToolResultMessage,
+    )
+    from devmind_api.integrations.llm.groq import to_groq
+
+    asked = ToolCallsMessage(
+        tool_calls=[ToolCall(id="c1", name="list_files", arguments="{}")]
+    )
+
+    assert to_groq(asked) == {
+        "role": "assistant",
+        "content": "",
+        "tool_calls": [
+            {
+                "id": "c1",
+                "type": "function",
+                "function": {"name": "list_files", "arguments": "{}"},
+            }
+        ],
+    }
+    assert to_groq(ToolResultMessage(tool_call_id="c1", content="ok")) == {
+        "role": "tool",
+        "tool_call_id": "c1",
+        "content": "ok",
+    }
+
+
+def test_rate_limit_says_how_long_to_wait() -> None:
+    with pytest.raises(LLMRateLimitError) as caught:
+        ask(lambda request: httpx2.Response(429, headers={"retry-after": "7"}))
+
+    assert caught.value.retry_after == 7

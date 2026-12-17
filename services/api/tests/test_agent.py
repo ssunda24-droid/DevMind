@@ -1,0 +1,139 @@
+"""The agent loop, with a scripted AI and a pretend GitHub."""
+
+import asyncio
+
+import pytest
+
+from devmind_api.agents.loop import AllowanceUsedUp, Step, TextPiece, run_agent
+from devmind_api.agents.tools import github_tools
+from devmind_api.integrations.github import GitHubClient
+from devmind_api.integrations.llm.base import (
+    ChatMessage,
+    LLMRateLimitError,
+    ToolCallsMessage,
+    ToolResultMessage,
+)
+from tests.scripted import ScriptedProvider, call, fake_github
+
+QUESTION = [ChatMessage(role="user", content="What is in owner/repo?")]
+TOOLS = github_tools(GitHubClient(transport=fake_github()))
+
+
+def run(provider: ScriptedProvider, max_steps: int = 8, allowance: int = 100):
+    remaining = [allowance]
+
+    async def allow_ai_call() -> bool:
+        remaining[0] -= 1
+        return remaining[0] >= 0
+
+    async def collect():
+        return [
+            event
+            async for event in run_agent(
+                provider, "system", QUESTION, TOOLS, max_steps, allow_ai_call
+            )
+        ]
+
+    return asyncio.run(collect())
+
+
+def test_answers_directly_when_no_tool_is_needed() -> None:
+    provider = ScriptedProvider(["Hello", " there"])
+
+    assert run(provider) == [TextPiece("Hello"), TextPiece(" there")]
+    assert len(provider.received) == 1
+    assert {t.name for t in provider.received[0][1]} == {"list_files", "read_file"}
+
+
+def test_runs_a_tool_and_gives_the_result_back_to_the_ai() -> None:
+    provider = ScriptedProvider(
+        [call("list_files", repo="owner/repo")],
+        ["It has a src folder and a README."],
+    )
+
+    events = run(provider)
+
+    assert events == [
+        Step("📂 Listing owner/repo"),
+        TextPiece("It has a src folder and a README."),
+    ]
+    second_turn, _ = provider.received[1]
+    assert isinstance(second_turn[-2], ToolCallsMessage)
+    result = second_turn[-1]
+    assert isinstance(result, ToolResultMessage)
+    assert result.tool_call_id == "c1"
+    assert "README.md (120 bytes)" in result.content
+
+
+def test_text_from_different_steps_is_kept_apart() -> None:
+    provider = ScriptedProvider(
+        ["Let me look.", call("list_files", repo="owner/repo")],
+        ["Found it."],
+    )
+
+    text = "".join(e.text for e in run(provider) if isinstance(e, TextPiece))
+
+    assert text == "Let me look.\n\nFound it."
+
+
+@pytest.mark.parametrize(
+    ("bad_call", "expected"),
+    [
+        (call("delete_everything"), "no tool called 'delete_everything'"),
+        (call("read_file", repo="owner/repo"), "invalid inputs for read_file: path"),
+        (call("read_file", repo="owner/repo", path="nope.py"), "Not found"),
+    ],
+    ids=["unknown tool", "missing input", "tool error"],
+)
+def test_ai_mistakes_go_back_to_the_ai_so_it_can_recover(bad_call, expected) -> None:
+    provider = ScriptedProvider([bad_call], ["Sorry, let me answer anyway."])
+
+    events = run(provider)
+
+    result = provider.received[1][0][-1]
+    assert isinstance(result, ToolResultMessage)
+    assert expected in result.content
+    assert events[-1] == TextPiece("Sorry, let me answer anyway.")
+
+
+def test_must_answer_once_the_step_limit_is_reached() -> None:
+    provider = ScriptedProvider(
+        [call("list_files", repo="owner/repo")],
+        [call("list_files", repo="owner/repo", call_id="c2")],
+        ["Final answer."],
+    )
+
+    events = run(provider, max_steps=2)
+
+    assert [tools is None for _, tools in provider.received] == [False, False, True]
+    assert events[-1] == TextPiece("Final answer.")
+
+
+def test_stops_when_the_daily_allowance_runs_out() -> None:
+    provider = ScriptedProvider(
+        [call("list_files", repo="owner/repo")],
+        ["never reached"],
+    )
+
+    with pytest.raises(AllowanceUsedUp):
+        run(provider, allowance=0)
+    assert len(provider.received) == 1
+
+
+def test_waits_and_retries_when_the_ai_is_busy() -> None:
+    provider = ScriptedProvider(
+        LLMRateLimitError("busy", retry_after=0.01),
+        ["Done."],
+    )
+
+    events = run(provider)
+
+    assert isinstance(events[0], Step) and "waiting" in events[0].label
+    assert events[-1] == TextPiece("Done.")
+
+
+def test_long_waits_are_not_attempted() -> None:
+    provider = ScriptedProvider(LLMRateLimitError("daily limit", retry_after=3600))
+
+    with pytest.raises(LLMRateLimitError):
+        run(provider)

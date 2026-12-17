@@ -39,7 +39,7 @@ def count_ai_calls(client: TestClient) -> list[str]:
 
     class CountingProvider:
         async def stream_reply(
-            self, system_prompt: str, messages: list[ChatMessage]
+            self, system_prompt: str, messages: list[ChatMessage], tools: object = None
         ) -> AsyncIterator[str]:
             calls.append(messages[-1].content)
             yield "ok"
@@ -104,7 +104,7 @@ def test_wrong_chat_id_does_not_use_up_a_message(client: TestClient) -> None:
 def test_failed_ai_reply_still_counts(client: TestClient) -> None:
     class BrokenProvider:
         async def stream_reply(
-            self, system_prompt: str, messages: list[ChatMessage]
+            self, system_prompt: str, messages: list[ChatMessage], tools: object = None
         ) -> AsyncIterator[str]:
             raise LLMError("down")
             yield  # makes this a generator

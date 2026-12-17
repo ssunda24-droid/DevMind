@@ -4,7 +4,7 @@ The rest of the app only knows about the names in this file, never about Groq.
 """
 
 from collections.abc import AsyncIterator
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel
 
@@ -16,14 +16,53 @@ class ChatMessage(BaseModel):
     content: str
 
 
+class ToolSpec(BaseModel):
+    """A tool on the AI's "menu": its name, what it does, and its inputs."""
+
+    name: str
+    description: str
+    parameters: dict[str, Any]  # JSON Schema describing the inputs
+
+
+class ToolCall(BaseModel):
+    """The AI asking us to run a tool."""
+
+    id: str
+    name: str
+    arguments: str  # JSON text written by the AI, e.g. '{"repo": "a/b"}'
+
+
+class ToolCallsMessage(BaseModel):
+    """In the conversation: the AI's turn where it asked for tools."""
+
+    role: Literal["assistant"] = "assistant"
+    content: str = ""
+    tool_calls: list[ToolCall]
+
+
+class ToolResultMessage(BaseModel):
+    """In the conversation: what a tool returned, sent back to the AI."""
+
+    role: Literal["tool"] = "tool"
+    tool_call_id: str
+    content: str
+
+
+Message = ChatMessage | ToolCallsMessage | ToolResultMessage
+
+
 class LLMProvider(Protocol):
     def stream_reply(
-        self, system_prompt: str, messages: list[ChatMessage]
-    ) -> AsyncIterator[str]:
-        """Yield the AI's answer in small pieces, as it is written.
+        self,
+        system_prompt: str,
+        messages: list[Message],
+        tools: list[ToolSpec] | None = None,
+    ) -> AsyncIterator[str | ToolCall]:
+        """Yield the AI's reply in pieces, as it is written.
 
-        Yields at least one piece, or raises LLMError. LLMError can also happen
-        partway through, after some pieces have already been yielded.
+        Text arrives as str pieces. If the AI wants tools run, ToolCall items
+        come at the end instead of (or after) text. Yields at least one item,
+        or raises LLMError; LLMError can also happen partway through.
         """
         ...
 
@@ -34,6 +73,10 @@ class LLMError(Exception):
 
 class LLMRateLimitError(LLMError):
     """We sent too many requests; trying again later may work."""
+
+    def __init__(self, message: str, retry_after: float | None = None) -> None:
+        super().__init__(message)
+        self.retry_after = retry_after  # seconds the provider asked us to wait
 
 
 class LLMInputTooLongError(LLMError):

@@ -44,7 +44,13 @@ CI (`.github/workflows/ci.yml`) runs all of the above checks on every push and P
   `owner_id == user.id`; someone else's item returns 404, not 403.
   `FIREBASE_PROJECT_ID` is required or the API won't start.
 - Each `/chat` call uses one of the person's daily messages (`db/usage.py`,
-  `DAILY_MESSAGE_LIMIT`) before the AI is called.
+  `DAILY_MESSAGE_LIMIT`) before the AI is called. With the agent, every
+  AI call in the loop uses one.
+- The agent lives in `agents/`: `loop.py` (`run_agent`, our own loop, at most
+  `AGENT_MAX_STEPS` tool rounds) and `tools.py` (tools built from Pydantic
+  input models). Tool errors are returned to the AI as text, not raised.
+  Tests use `tests/scripted.py` (a scripted AI and a pretend GitHub); they
+  must never call the real GitHub.
 - After `alembic revision --autogenerate`, run `uv run ruff check --fix` on the
   new migration (the template uses older import styles).
 - Tests use the `client` and `settings` fixtures in `tests/conftest.py`; tests must

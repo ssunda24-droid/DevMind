@@ -52,6 +52,13 @@ class Settings(BaseSettings):
     # UTC). Protects the shared AI allowance from any single user.
     daily_message_limit: int = Field(default=30, ge=1)
 
+    # The agent may use tools this many times per message before it must answer.
+    agent_max_steps: int = Field(default=8, ge=1, le=20)
+    # Optional. Without it GitHub allows 60 code lookups per hour; with a token
+    # (github.com > Settings > Developer settings > fine-grained token, public
+    # repositories read-only) it allows 5,000.
+    github_token: SecretStr | None = None
+
     @field_validator("cors_origins", mode="before")
     @classmethod
     def split_comma_separated(cls, value: object) -> object:

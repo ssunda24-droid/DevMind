@@ -37,7 +37,7 @@ def use_broken_provider(client: TestClient, pieces: list[str], error: LLMError) 
 
     class BrokenProvider:
         async def stream_reply(
-            self, system_prompt: str, messages: list[ChatMessage]
+            self, system_prompt: str, messages: list[ChatMessage], tools: object = None
         ) -> AsyncIterator[str]:
             for piece in pieces:
                 yield piece
@@ -68,7 +68,7 @@ def test_continuing_a_chat_sends_saved_history_to_the_ai(client: TestClient) -> 
 
     class RecordingProvider:
         async def stream_reply(
-            self, system_prompt: str, messages: list[ChatMessage]
+            self, system_prompt: str, messages: list[ChatMessage], tools: object = None
         ) -> AsyncIterator[str]:
             seen.append(messages)
             yield f"answer {len(seen)}"
@@ -90,7 +90,7 @@ def test_ai_sees_only_recent_history(client: TestClient) -> None:
 
     class RecordingProvider:
         async def stream_reply(
-            self, system_prompt: str, messages: list[ChatMessage]
+            self, system_prompt: str, messages: list[ChatMessage], tools: object = None
         ) -> AsyncIterator[str]:
             seen.append(messages)
             yield "ok"
@@ -163,3 +163,32 @@ def test_failure_partway_sends_error_event_and_saves_nothing(
     assert [event["type"] for event in events(response)] == ["text", "error"]
     assert "secret detail" not in response.text
     assert client.get("/conversations").json() == []
+
+
+def test_agent_steps_are_streamed_and_each_ai_call_is_counted(
+    client: TestClient,
+) -> None:
+    from devmind_api.agents.tools import get_tools, github_tools
+    from devmind_api.integrations.github import GitHubClient
+    from tests.scripted import ScriptedProvider, call, fake_github
+
+    provider = ScriptedProvider(
+        [call("read_file", repo="owner/repo", path="README.md")],
+        ["The README has 400 lines."],
+    )
+    app = client.app
+    assert isinstance(app, FastAPI)
+    app.dependency_overrides[get_llm_provider] = lambda: provider
+    app.dependency_overrides[get_tools] = lambda: github_tools(
+        GitHubClient(transport=fake_github())
+    )
+
+    result = events(chat(client, "How long is the README in owner/repo?"))
+
+    assert result[0] == {"type": "step", "label": "📄 Reading owner/repo/README.md"}
+    assert result[1] == {"type": "text", "text": "The README has 400 lines."}
+    assert result[-1]["type"] == "done"
+    assert client.get("/usage").json()["used"] == 2  # two AI calls
+
+    saved = client.get(f"/conversations/{result[-1]['conversation_id']}").json()
+    assert saved["messages"][-1]["content"] == "The README has 400 lines."
