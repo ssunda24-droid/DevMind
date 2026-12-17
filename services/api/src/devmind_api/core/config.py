@@ -44,6 +44,10 @@ class Settings(BaseSettings):
     # postgresql+asyncpg://user:password@host/devmind
     database_url: str = "sqlite+aiosqlite:///./devmind.db"
 
+    # Your Firebase project's id (Firebase console > Project settings). Login
+    # tokens are only accepted if they were made for this project. Required.
+    firebase_project_id: str | None = None
+
     @field_validator("cors_origins", mode="before")
     @classmethod
     def split_comma_separated(cls, value: object) -> object:

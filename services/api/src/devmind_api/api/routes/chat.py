@@ -19,8 +19,10 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
+from devmind_api.core.auth import CurrentUserDep
 from devmind_api.db.database import SessionMaker, SessionMakerDep
 from devmind_api.db.models import Conversation, Message, utc_now
+from devmind_api.integrations.auth.base import CurrentUser
 from devmind_api.integrations.llm.base import (
     ChatMessage,
     LLMError,
@@ -69,10 +71,11 @@ def to_line(**event: object) -> str:
 
 
 async def load_history(
-    sessionmaker: SessionMaker, conversation_id: int
+    sessionmaker: SessionMaker, conversation_id: int, user: CurrentUser
 ) -> list[ChatMessage]:
     async with sessionmaker() as session:
-        if await session.get(Conversation, conversation_id) is None:
+        conversation = await session.get(Conversation, conversation_id)
+        if conversation is None or conversation.owner_id != user.id:
             raise HTTPException(404, "Conversation not found")
         newest_first = await session.scalars(
             select(Message)
@@ -87,18 +90,22 @@ async def load_history(
 
 
 async def save_exchange(
-    sessionmaker: SessionMaker, conversation_id: int | None, question: str, answer: str
+    sessionmaker: SessionMaker,
+    user: CurrentUser,
+    conversation_id: int | None,
+    question: str,
+    answer: str,
 ) -> int | None:
     """Save the question and answer together. Returns the conversation's id,
     or None if the conversation was deleted while the AI was answering."""
     async with sessionmaker() as session, session.begin():
         if conversation_id is None:
-            conversation = Conversation(title=make_title(question))
+            conversation = Conversation(owner_id=user.id, title=make_title(question))
             session.add(conversation)
             await session.flush()  # asks the database to assign an id
         else:
             found = await session.get(Conversation, conversation_id)
-            if found is None:
+            if found is None or found.owner_id != user.id:
                 return None
             conversation = found
         conversation.updated_at = utc_now()
@@ -118,6 +125,7 @@ async def stream_events(
     first: str,
     rest: AsyncIterator[str],
     sessionmaker: SessionMaker,
+    user: CurrentUser,
     request: ChatRequest,
 ) -> AsyncIterator[str]:
     answer = first
@@ -132,7 +140,7 @@ async def stream_events(
         return
 
     conversation_id = await save_exchange(
-        sessionmaker, request.conversation_id, request.content, answer
+        sessionmaker, user, request.conversation_id, request.content, answer
     )
     if conversation_id is None:
         yield to_line(type="error", message="This chat was deleted.")
@@ -145,9 +153,10 @@ async def chat(
     request: ChatRequest,
     provider: Annotated[LLMProvider, Depends(get_llm_provider)],
     sessionmaker: SessionMakerDep,
+    user: CurrentUserDep,
 ) -> StreamingResponse:
     history = (
-        await load_history(sessionmaker, request.conversation_id)
+        await load_history(sessionmaker, request.conversation_id, user)
         if request.conversation_id is not None
         else []
     )
@@ -162,6 +171,6 @@ async def chat(
         status, message = explain(error)
         raise HTTPException(status, message) from error
     return StreamingResponse(
-        stream_events(first, pieces, sessionmaker, request),
+        stream_events(first, pieces, sessionmaker, user, request),
         media_type="application/x-ndjson",
     )

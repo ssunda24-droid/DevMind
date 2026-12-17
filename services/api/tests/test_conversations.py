@@ -4,8 +4,10 @@ import json
 
 from fastapi.testclient import TestClient
 
+from devmind_api.core.auth import get_current_user
 from devmind_api.core.config import Settings
 from devmind_api.main import create_app
+from tests.conftest import ALICE
 
 
 def start_chat(client: TestClient, content: str) -> int:
@@ -47,11 +49,16 @@ def test_unknown_conversation_is_404(client: TestClient) -> None:
 
 
 def test_chats_survive_an_api_restart(settings: Settings) -> None:
-    with TestClient(create_app(settings)) as client:
+    def signed_in_app():
+        app = create_app(settings)
+        app.dependency_overrides[get_current_user] = lambda: ALICE
+        return app
+
+    with TestClient(signed_in_app()) as client:
         conversation_id = start_chat(client, "remember me")
 
     # A brand-new app, as if the server was stopped and started again.
-    with TestClient(create_app(settings)) as client:
+    with TestClient(signed_in_app()) as client:
         saved = client.get(f"/conversations/{conversation_id}").json()
 
     assert saved["messages"][0]["content"] == "remember me"

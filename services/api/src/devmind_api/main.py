@@ -1,5 +1,6 @@
 """Application entry point: builds the FastAPI app from its parts."""
 
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -9,8 +10,8 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from devmind_api.api.routes import chat, conversations, health
 from devmind_api.core.config import Settings, get_settings
-from devmind_api.db import models  # noqa: F401  (registers the tables)
-from devmind_api.db.database import create_tables
+from devmind_api.db.migrate import run_migrations
+from devmind_api.integrations.auth.firebase import FirebaseTokenVerifier
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -20,8 +21,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # Runs once when the server starts...
+        if not settings.firebase_project_id:
+            raise RuntimeError(
+                "FIREBASE_PROJECT_ID is not set. Logins need it: see the README."
+            )
+        app.state.token_verifier = FirebaseTokenVerifier(settings.firebase_project_id)
+
+        # Update the database tables to the latest version. Alembic runs its own
+        # event loop, so it gets its own thread.
+        await asyncio.to_thread(run_migrations, settings.database_url)
         engine = create_async_engine(settings.database_url)
-        await create_tables(engine)
         app.state.sessionmaker = async_sessionmaker(engine, expire_on_commit=False)
         yield
         # ...and once when it stops.

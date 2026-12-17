@@ -33,23 +33,34 @@ CI (`.github/workflows/ci.yml`) runs all of the above checks on every push and P
 - Chats are saved with SQLAlchemy (async) in `db/`: `database.py` (sessions,
   `SessionDep`), `models.py` (tables). The database is chosen by `DATABASE_URL`
   (SQLite file `services/api/devmind.db` locally). Tables are created at startup
-  with `create_all`, which never alters existing tables: changing a column needs
-  a migration (not set up yet) or deleting the local `devmind.db`.
+  by Alembic migrations in `migrations/versions/` (the API runs
+  `alembic upgrade head` on startup). After changing `models.py`, add a
+  migration: `uv run alembic revision --autogenerate -m "..."`, then review it
+  (SQLite needs batch mode; it is on). `tests/test_migrations.py` fails if
+  models and migrations disagree.
+- Logins: Firebase ID tokens, checked in `integrations/auth/firebase.py`
+  (follows Firebase's third-party JWT rules). Protected routes take
+  `user: CurrentUserDep` (`core/auth.py`) and must filter by
+  `owner_id == user.id`; someone else's item returns 404, not 403.
+  `FIREBASE_PROJECT_ID` is required or the API won't start.
 - Tests use the `client` and `settings` fixtures in `tests/conftest.py`; tests must
   not read a local `.env` (pass `_env_file=None`). Each test gets its own
-  temporary database.
+  temporary database. `client` is signed in as Alice (`sign_in_as` switches
+  user); `tests/test_auth.py` tests the real token check with its own keys.
 
 ## Frontend conventions
 
 - Next.js 16 App Router; read `apps/web/AGENTS.md` before writing Next.js code
   (this version differs from older Next.js; docs are in `node_modules/next/dist/docs/`).
 - All API calls go through `src/lib/api.ts`; its types mirror the backend's
-  Pydantic response models.
+  Pydantic response models. `callApi` adds the signed-in user's Firebase ID
+  token; `SignInGate` shows the sign-in screen and resets its children when
+  the user changes.
 - Browser-exposed config must use the `NEXT_PUBLIC_` prefix.
 
 ## Rules
 
 - Never commit secrets. Real values go in `.env` / `.env.local` (git-ignored);
   document every variable with a placeholder in the root `.env.example`.
-- Not integrated yet (don't add without agreement): Firebase, Elasticsearch,
+- Not integrated yet (don't add without agreement): Firebase beyond Auth, Elasticsearch,
   Redis, Stripe, LLM providers other than Groq.

@@ -1,6 +1,7 @@
 import Link from "next/link";
 
 import Chat from "@/components/Chat";
+import SignInGate from "@/components/SignInGate";
 
 export default function ChatPage() {
   return (
@@ -11,7 +12,9 @@ export default function ChatPage() {
           Home
         </Link>
       </header>
-      <Chat />
+      <SignInGate>
+        <Chat />
+      </SignInGate>
     </main>
   );
 }

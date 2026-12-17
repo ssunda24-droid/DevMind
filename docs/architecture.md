@@ -55,8 +55,22 @@ Tables `conversations` and `messages` (SQLAlchemy, async), stored in SQLite
 removes one. Switching to PostgreSQL is mostly a `DATABASE_URL` change plus a
 driver, but schema changes will need migrations (e.g. Alembic) first.
 
-There is no login or per-user limit yet: everyone sees every chat, and anyone
-could use up the AI quota. Add both before deploying publicly.
+Schema changes go through Alembic migrations
+(`services/api/src/devmind_api/migrations/versions/`), which the API applies
+on startup.
+
+## Logins
+
+The browser signs in with Google through Firebase Auth and sends the Firebase
+ID token as `Authorization: Bearer <token>`. The API checks it itself
+(`integrations/auth/firebase.py`, using PyJWT): RS256 signature by one of
+Google's published keys (cached for the time Google allows), `aud`/`iss` equal
+to our project, `exp` in the future, `iat`/`auth_time` in the past, non-empty
+`sub`. The `sub` (Firebase uid) is the user's id, stored as
+`conversations.owner_id`. Every chat route requires a valid token and only
+touches the caller's chats; others' chats return 404.
+
+Still missing before deploying publicly: a per-user limit on AI requests.
 
 ## Planned integrations
 

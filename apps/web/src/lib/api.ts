@@ -1,6 +1,8 @@
 // The one place in the web app that knows how to talk to the DevMind API.
 
 // NEXT_PUBLIC_ values are baked into the browser code when the app is built.
+import { getFirebaseAuth } from "@/lib/firebase";
+
 export const API_URL =
   process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
@@ -30,12 +32,23 @@ export type ChatMessage = {
 export type ConversationSummary = { id: number; title: string };
 export type Conversation = ConversationSummary & { messages: ChatMessage[] };
 
-// Calls the API and returns the response, or throws an Error with a message
-// that is fine to show to the user.
-async function callApi(path: string, init?: RequestInit): Promise<Response> {
+// The signed-in user's Firebase ID token (the "wristband"). Firebase renews
+// it automatically when it is about to expire.
+async function currentToken(): Promise<string> {
+  const user = getFirebaseAuth().currentUser;
+  if (!user) throw new Error("Please sign in.");
+  return user.getIdToken();
+}
+
+// Calls the API as the signed-in user and returns the response, or throws an
+// Error with a message that is fine to show to the user.
+async function callApi(path: string, init: RequestInit = {}): Promise<Response> {
+  const headers = new Headers(init.headers);
+  headers.set("Authorization", `Bearer ${await currentToken()}`);
+
   let response: Response;
   try {
-    response = await fetch(`${API_URL}${path}`, init);
+    response = await fetch(`${API_URL}${path}`, { ...init, headers });
   } catch {
     throw new Error("Could not reach the API. Is it running?");
   }
