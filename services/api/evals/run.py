@@ -98,6 +98,11 @@ def main() -> None:
         default=20,
         help="seconds between cases, so Groq's per-minute allowance can refill",
     )
+    parser.add_argument(
+        "--reasoning",
+        choices=["low", "medium", "high"],
+        help="how much the AI thinks (default: GROQ_REASONING_EFFORT in .env)",
+    )
     args = parser.parse_args()
 
     cases = [c for c in CASES if not args.only or c.name in args.only]
@@ -109,6 +114,7 @@ def main() -> None:
         settings = Settings(  # everything else comes from .env
             database_url=f"sqlite+aiosqlite:///{folder}/eval.db",
             daily_message_limit=10_000,  # our own allowance shouldn't interfere
+            **({"groq_reasoning_effort": args.reasoning} if args.reasoning else {}),
         )
         if settings.llm_provider != "groq":
             parser.error("evals need the real AI: set LLM_PROVIDER=groq in .env")
@@ -118,7 +124,8 @@ def main() -> None:
         )
 
         print(
-            f"Running {len(cases)} cases with {settings.groq_model} "
+            f"Running {len(cases)} cases with {settings.groq_model}, reasoning "
+            f"{settings.groq_reasoning_effort} "
             f"(about {4 * len(cases)} Groq requests)\n"
         )
         results = []
@@ -144,6 +151,7 @@ def main() -> None:
         f"\n{passed}/{len(results)} passed · "
         f"{sum(r['ai_calls'] for r in results)} AI calls · "
         f"{sum(r['tool_steps'] for r in results)} tool steps · "
+        f"{sum(r['waits'] for r in results)} waits · "
         f"{sum(r['seconds'] for r in results)}s"
     )
     RESULTS.mkdir(exist_ok=True)
@@ -152,6 +160,7 @@ def main() -> None:
         json.dumps(
             {
                 "model": settings.groq_model,
+                "reasoning_effort": settings.groq_reasoning_effort,
                 "agent_max_steps": settings.agent_max_steps,
                 "passed": passed,
                 "total": len(results),

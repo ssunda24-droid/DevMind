@@ -43,9 +43,11 @@ class GroqProvider:
         api_key: str,
         model: str,
         transport: httpx2.AsyncBaseTransport | None = None,
+        reasoning_effort: str = "low",
     ) -> None:
         self._api_key = api_key
         self._model = model
+        self._reasoning_effort = reasoning_effort
         self._transport = transport  # tests pass a fake network here
 
     async def stream_reply(
@@ -72,7 +74,7 @@ class GroqProvider:
             body["tool_choice"] = "auto"  # the AI decides whether to use them
         if self._model.startswith("openai/gpt-oss"):
             # Not every Groq model accepts this option.
-            body["reasoning_effort"] = "low"
+            body["reasoning_effort"] = self._reasoning_effort
         got_text = False
         finish_reason = None
         # Tool requests can arrive split over several events; build them up here.

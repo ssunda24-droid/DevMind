@@ -26,12 +26,15 @@ DONE = "[DONE]"
 
 
 def ask(
-    handler: Callable[[httpx2.Request], httpx2.Response], model: str = "test-model"
+    handler: Callable[[httpx2.Request], httpx2.Response],
+    model: str = "test-model",
+    **options: str,
 ) -> list[str]:
     provider = GroqProvider(
         api_key="test-key",
         model=model,
         transport=httpx2.MockTransport(handler),
+        **options,
     )
     messages = [ChatMessage(role="user", content="hello")]
 
@@ -90,16 +93,22 @@ def test_all_tokens_spent_on_thinking_is_explained() -> None:
 
 
 @pytest.mark.parametrize(
-    ("model", "effort"), [("openai/gpt-oss-120b", "low"), ("other-model", None)]
+    ("model", "chosen", "sent"),
+    [
+        ("openai/gpt-oss-120b", None, "low"),  # the default
+        ("openai/gpt-oss-120b", "medium", "medium"),
+        ("other-model", "medium", None),  # not every model accepts it
+    ],
 )
-def test_low_thinking_only_for_models_that_support_it(
-    model: str, effort: str | None
+def test_thinking_effort_is_sent_only_to_models_that_support_it(
+    model: str, chosen: str | None, sent: str | None
 ) -> None:
     def handler(request: httpx2.Request) -> httpx2.Response:
-        assert json.loads(request.content).get("reasoning_effort") == effort
+        assert json.loads(request.content).get("reasoning_effort") == sent
         return groq_sends(HI, DONE)
 
-    assert ask(handler, model=model) == ["hi"]
+    extra = {"reasoning_effort": chosen} if chosen else {}
+    assert ask(handler, model=model, **extra) == ["hi"]
 
 
 def test_network_failure() -> None:

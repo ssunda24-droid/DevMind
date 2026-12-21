@@ -5,6 +5,8 @@ Problems come back as GitHubError with a plain explanation, which the agent
 passes to the AI so it can try something else.
 """
 
+import ast
+import copy
 import re
 from dataclasses import dataclass
 from urllib.parse import quote
@@ -21,11 +23,17 @@ MAX_CHARS = 4_000
 # Search results are kept short: the AI is sent them again on every later step.
 SEARCH_RESULTS = 5  # files shown per search
 SNIPPET_CHARS = 200  # one matching snippet per file, cut to this length
+# read_file with `find` on a Python def/class whose header (parameters and
+# docstring) is longer than this: summarize the header, show the code.
+LONG_HEADER = 20
+SIGNATURE_CHARS = 600
 # grep_file: matching lines shown, each cut to LINE_CHARS; nearby matches
 # (at most GROUP_GAP lines apart) are cited as one range.
 MAX_MATCHES = 40
 LINE_CHARS = 200
 GROUP_GAP = 3
+# The start of a Python definition line, e.g. "    async def run(" -> "async def run".
+DEFINITION = re.compile(r"^\s*((?:async\s+)?def\s+\w+|class\s+\w+)")
 # Search qualifiers that would widen a search beyond the asked repository.
 SCOPE_QUALIFIER = re.compile(r"\b(?:repo|org|user):\S*", re.IGNORECASE)
 
@@ -64,13 +72,72 @@ def clean_path(path: str) -> str:
 
 
 def find_line(lines: list[str], find: str, path: str) -> int:
-    """Where to start reading to show the first line containing `find`
-    (exact case first, then any case): a few lines before it, for context."""
+    """The first line containing `find` (exact case first, then any case)."""
     for match in (lambda line: find in line, lambda line: find.lower() in line.lower()):
         for number, line in enumerate(lines, start=1):
             if match(line):
-                return max(1, number - 5)
+                return number
     raise GitHubError(f"'{find}' does not appear in '{path}'.")
+
+
+Definition = ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef
+
+
+@dataclass(frozen=True)
+class LongHeader:
+    signature: str  # one line, e.g. "def f(self, x=1) -> None:"
+    code_starts: int  # the first line after the parameters and docstring
+    skipped: str  # what the skipped lines hold
+
+
+def long_header(lines: list[str], number: int) -> LongHeader | None:
+    """If line `number` of this Python file starts a def or class whose
+    parameters and docstring take more than LONG_HEADER lines, describe it.
+
+    Uses Python's own parser (ast), which knows exactly where the body begins.
+    """
+    try:
+        tree = ast.parse("\n".join(lines))
+    except (SyntaxError, ValueError):
+        return None  # not valid Python (e.g. another version): no summary
+    for node in ast.walk(tree):
+        if isinstance(node, Definition) and node.lineno == number:
+            break
+    else:
+        return None
+    body = node.body
+    first = body[0]
+    is_docstring = (
+        isinstance(first, ast.Expr)
+        and isinstance(first.value, ast.Constant)
+        and isinstance(first.value.value, str)
+    )
+    if is_docstring and len(body) > 1:
+        body = body[1:]  # skip the docstring
+    code_starts = body[0].lineno
+    if code_starts - number <= LONG_HEADER:
+        return None
+
+    # The signature without type annotations (where FastAPI-style long
+    # documentation lives), decorators or body: names and defaults remain.
+    short = copy.copy(node)
+    short.decorator_list = []
+    short.body = [ast.Pass()]
+    if not isinstance(short, ast.ClassDef):
+        short.args = copy.deepcopy(node.args)
+        for arg in ast.walk(short.args):
+            if isinstance(arg, ast.arg):
+                arg.annotation = None
+    signature = " ".join(ast.unparse(short).splitlines()[0].split())
+    if len(signature) > SIGNATURE_CHARS:
+        signature = signature[: SIGNATURE_CHARS - 1] + "…"
+    if isinstance(node, ast.ClassDef):
+        return LongHeader(signature, code_starts, "the class docstring")
+    return LongHeader(
+        signature + "   (in short: without type hints)",
+        code_starts,
+        "parameter details and docstring",
+    )
 
 
 def group_lines(numbers: list[int]) -> list[tuple[int, int]]:
@@ -242,14 +309,24 @@ class GitHubClient:
         self, repo: str, path: str, start_line: int = 1, find: str | None = None
     ) -> FilePart:
         """Read LINES_PER_READ lines from `start_line`, or, if `find` is given,
-        from a few lines before the first line that contains it."""
+        from a few lines before the first line that contains it. If that line
+        starts a Python def/class with a long header, summarize the header
+        and show the code instead."""
         path, lines = await self._lines(repo, path)
+        summary: LongHeader | None = None
         if find:
-            start_line = find_line(lines, find, path)
+            found = find_line(lines, find, path)
+            if path.endswith((".py", ".pyi")):
+                summary = long_header(lines, found)
+            if summary:
+                start_line = summary.code_starts
+            else:
+                start_line = max(1, found - 5)  # a few lines before, for context
         if start_line > max(len(lines), 1):
             raise GitHubError(f"'{path}' has only {len(lines)} lines.")
         shown: list[str] = []
-        size = 0
+        # The summary's lines (below) count towards the size limit too.
+        size = len(summary.signature) + 200 if summary else 0
         for number in range(
             start_line, min(len(lines), start_line + LINES_PER_READ - 1) + 1
         ):
@@ -259,14 +336,22 @@ class GitHubClient:
             shown.append(line)
             size += len(line) + 1
         last = start_line + len(shown) - 1
-        header = f"{repo}/{path}, lines {start_line}-{last} of {len(lines)}"
+        first = start_line
+        if summary:
+            first = found
+            skipped = (
+                f"... lines {found + 1}-{start_line - 1}: {summary.skipped}, "
+                f"skipped (read_file with start_line={found} to see them)"
+            )
+            shown = [f"{found}: {summary.signature}", skipped, *shown]
+        header = f"{repo}/{path}, lines {first}-{last} of {len(lines)}"
         if last < len(lines):
             header += f" (more: read_file with start_line={last + 1})"
         return FilePart(
             text=header + ":\n" + "\n".join(shown),
             repo=repo,
             path=path,
-            first_line=start_line,
+            first_line=first,
             last_line=last,  # less than first_line for an empty file
         )
 
@@ -300,14 +385,30 @@ class GitHubClient:
             size += len(line) + 1
 
         count = "1 line" if len(numbers) == 1 else f"{len(numbers)} lines"
-        header = f"{count} of {repo}/{path} ({len(lines)} lines) contain '{text}'" + (
+        verb = "contains" if len(numbers) == 1 else "contain"
+        header = f"{count} of {repo}/{path} ({len(lines)} lines) {verb} '{text}'" + (
             " (ignoring case)" if any_case else ""
         )
         if len(shown) < len(numbers):
             header += f"; showing the first {len(shown)}. Use longer text to narrow it"
-        header += ". To see code around a line, read_file with start_line:"
+        header += ". To see code around a line, read_file with start_line"
+        definition = next(
+            (
+                found.group(1)
+                for number in numbers[: len(shown)]
+                if (found := DEFINITION.match(lines[number - 1]))
+            ),
+            None,
+        )
+        if definition and path.endswith((".py", ".pyi")):
+            # read_file's find skips a long header straight to the code; paging
+            # with start_line may stop in the middle of the parameter docs.
+            header += (
+                f"; to read a def or class, use read_file with find, e.g. "
+                f'find="{definition}" (long parameter docs are skipped)'
+            )
         return FileMatches(
-            text=header + "\n" + "\n".join(shown),
+            text=header + ":\n" + "\n".join(shown),
             repo=repo,
             path=path,
             ranges=group_lines(numbers[: len(shown)]),

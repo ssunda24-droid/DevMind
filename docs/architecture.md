@@ -124,11 +124,18 @@ whole conversation, so the agent keeps it small:
 
 - `read_file` returns 80 lines (at most 4,000 characters) at a time; its
   `find` input jumps to the first line containing some text, so a function in
-  a long file takes one step instead of many pages.
+  a long file takes one step instead of many pages. When `find` lands on a
+  Python `def`/`class` whose parameters and docstring are longer than 20
+  lines (FastAPI documents each parameter inline), Python's `ast` parser
+  locates where the code starts: the header is summarized in one line
+  (names and defaults) and the code is shown. Other files, short headers and
+  code that doesn't parse are shown as usual.
 - `grep_file` returns every line of a file that contains some text (at most
   40, each cut to 200 characters), e.g. all of a file's imports in one step.
   Its matching lines are cited, nearby matches grouped into one range, unless
   they are scattered (more than 5 groups): then they are only a map.
+  When a match in a Python file is a `def`/`class` line, its result suggests
+  `read_file` with `find` (which skips long headers) rather than paging.
 - Search results are short: 5 files with one snippet each.
 - Before each call, long tool results older than the newest two are replaced
   by a short note (`compact` in `loop.py`); the AI can call the tool again.

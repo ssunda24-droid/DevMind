@@ -268,7 +268,11 @@ async def chat(
 
     tally = AnswerTally(
         owner_id=user.id,
-        model=settings.groq_model if settings.llm_provider == "groq" else "fake",
+        model=(
+            f"{settings.groq_model} ({settings.groq_reasoning_effort})"
+            if settings.llm_provider == "groq"
+            else "fake"
+        ),
         question=request.content,
         follow_up=request.conversation_id is not None,
         conversation_id=request.conversation_id,

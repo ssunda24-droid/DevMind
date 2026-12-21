@@ -215,3 +215,59 @@ def test_grep_file_explains_misses_and_bad_inputs() -> None:
         run(client().grep_file("owner/repo", "src/app.py", "  "))
     with pytest.raises(GitHubError, match="is a folder"):
         run(client().grep_file("owner/repo", "src", "x"))
+
+
+def test_find_on_a_long_python_header_summarizes_it_and_shows_the_code() -> None:
+    part = run(client().read_file("owner/repo", "src/defs.py", find="def long"))
+
+    lines = part.text.splitlines()
+    assert lines[0] == "owner/repo/src/defs.py, lines 4-64 of 64:"
+    assert lines[1].startswith("4: def long(self, p0=0, p1=1, ")
+    assert lines[1].endswith("p24=24) -> None:   (in short: without type hints)")
+    assert lines[2] == (
+        "... lines 5-32: parameter details and docstring, skipped "
+        "(read_file with start_line=4 to see them)"
+    )
+    assert lines[3] == "33:     assert self is not None"  # the code itself
+    assert (part.first_line, part.last_line) == (4, 64)
+
+
+def test_find_on_a_class_with_a_long_docstring_skips_the_docstring() -> None:
+    part = run(client().read_file("owner/repo", "src/defs.py", find="class Big"))
+
+    assert part.text.splitlines()[1:4] == [
+        "36: class Big(Base):",
+        (
+            "... lines 37-63: the class docstring, skipped "
+            "(read_file with start_line=36 to see them)"
+        ),
+        "64:     size = 1",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("path", "find", "first_shown"),
+    [
+        ("src/defs.py", "def short", "1: def short(a=1):"),  # short header
+        ("src/defs.py", "p3:", "4: def long("),  # line 9, not a def line
+        ("src/broken.py", "def long", "1: def long("),  # not valid Python
+        ("README.md", "line 30", "25: line 25"),  # not Python
+    ],
+)
+def test_find_shows_lines_as_usual_otherwise(
+    path: str, find: str, first_shown: str
+) -> None:
+    part = run(client().read_file("owner/repo", path, find=find))
+
+    assert part.text.splitlines()[1] == first_shown
+
+
+def test_grep_file_suggests_find_for_python_definitions() -> None:
+    found = run(client().grep_file("owner/repo", "src/defs.py", "long"))
+
+    assert found.text.splitlines()[0].endswith(
+        "read_file with start_line; to read a def or class, use read_file with "
+        'find, e.g. find="def long" (long parameter docs are skipped):'
+    )
+    other = run(client().grep_file("owner/repo", "README.md", "line 1"))
+    assert "find=" not in other.text  # no definitions, not Python

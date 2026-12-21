@@ -45,7 +45,8 @@ class ReadFileInput(BaseModel):
         max_length=200,
         description='Optional: text to jump to, e.g. "def include_router". '
         "Reading starts just before its first appearance; use it instead of "
-        "paging through a long file.",
+        "paging through a long file. On a Python def or class with long "
+        "parameter docs or docstring, those are summarized and the code shown.",
     )
 
 

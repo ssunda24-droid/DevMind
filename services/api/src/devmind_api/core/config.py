@@ -38,6 +38,9 @@ class Settings(BaseSettings):
     # SecretStr shows up as ********** if settings are ever printed or logged.
     groq_api_key: SecretStr | None = None
     groq_model: str = "openai/gpt-oss-120b"
+    # How much the model thinks before answering (gpt-oss models only). More
+    # thinking may reduce guessing, but uses more tokens and time.
+    groq_reasoning_effort: Literal["low", "medium", "high"] = "low"
 
     # Where chats are saved. The default is a file next to where the API starts
     # (services/api/devmind.db). PostgreSQL would look like

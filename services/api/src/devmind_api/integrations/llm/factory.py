@@ -19,5 +19,6 @@ def get_llm_provider(
         return GroqProvider(
             api_key=settings.groq_api_key.get_secret_value(),
             model=settings.groq_model,
+            reasoning_effort=settings.groq_reasoning_effort,
         )
     return FakeProvider()

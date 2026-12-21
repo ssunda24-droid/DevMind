@@ -56,6 +56,28 @@ FILES = {
             "    x = 'a long line' " + "y" * 300,  # 17
         ]
     ),
+    # For read_file's `find` on definitions with long headers.
+    "src/defs.py": "\n".join(
+        [
+            "def short(a=1):",  # 1: a short header: shown as usual
+            "    return a",
+            "",
+            "def long(",  # 4
+            "    self,",
+            *[f"    p{n}: Annotated[int, Doc('about p{n}')] = {n}," for n in range(25)],
+            ") -> None:",  # 31
+            '    """Docs."""',
+            "    assert self is not None",  # 33: the code
+            "    return None",
+            "",
+            "class Big(Base):",  # 36
+            '    """',
+            *["    Many lines of docs." for _ in range(25)],
+            '    """',  # 63
+            "    size = 1",  # 64
+        ]
+    ),
+    "src/broken.py": "def long(\n" + "    x,\n" * 30 + "):\n  oops(\n",
 }
 
 
