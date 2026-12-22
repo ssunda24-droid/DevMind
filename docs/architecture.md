@@ -49,11 +49,16 @@ The route depends only on the `LLMProvider` protocol in
 
 ## Saved conversations
 
-Tables `conversations` and `messages` (SQLAlchemy, async), stored in SQLite
-(`DATABASE_URL`). `GET /conversations` lists them, most recently used first;
+Tables `conversations` and `messages` (SQLAlchemy, async), stored in the
+database at `DATABASE_URL`: a SQLite file locally, PostgreSQL in production
+(driver: asyncpg). Host-style addresses (`postgres://`, `postgresql://` with
+`sslmode`/`channel_binding`) are translated for asyncpg in `Settings`. Times
+are saved with their time zone (`TIMESTAMPTZ`); asyncpg refuses UTC-aware
+times in columns without one. CI runs every test on both SQLite and
+PostgreSQL (`pytest --postgres URL`), since SQLite accepts things PostgreSQL
+refuses. `GET /conversations` lists chats, most recently used first;
 `GET /conversations/{id}` returns the messages; `DELETE /conversations/{id}`
-removes one. Switching to PostgreSQL is mostly a `DATABASE_URL` change plus a
-driver, but schema changes will need migrations (e.g. Alembic) first.
+removes one.
 
 Schema changes go through Alembic migrations
 (`services/api/src/devmind_api/migrations/versions/`), which the API applies

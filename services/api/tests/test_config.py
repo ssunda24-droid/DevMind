@@ -75,3 +75,30 @@ def test_api_key_is_hidden_when_settings_are_printed(
     monkeypatch.setenv("GROQ_API_KEY", "super-secret")
 
     assert "super-secret" not in repr(Settings(_env_file=None))
+
+
+@pytest.mark.parametrize(
+    ("given", "used"),
+    [
+        # Neon: libpq options our driver doesn't know
+        (
+            (
+                "postgresql://u:p%40ss@ep-x.neon.tech/db?sslmode=require"
+                "&channel_binding=require"
+            ),
+            "postgresql+asyncpg://u:p%40ss@ep-x.neon.tech/db?ssl=require",
+        ),
+        # Render and others: the short scheme
+        ("postgres://u:p@host:5432/db", "postgresql+asyncpg://u:p@host:5432/db"),
+        # already for our driver, or SQLite: unchanged
+        (
+            "postgresql+asyncpg://u:p@host/db?ssl=require",
+            "postgresql+asyncpg://u:p@host/db?ssl=require",
+        ),
+        ("sqlite+aiosqlite:///./devmind.db", "sqlite+aiosqlite:///./devmind.db"),
+    ],
+)
+def test_host_database_addresses_are_translated_for_our_driver(
+    given: str, used: str
+) -> None:
+    assert Settings(_env_file=None, database_url=given).database_url == used

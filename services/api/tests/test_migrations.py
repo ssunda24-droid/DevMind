@@ -16,15 +16,15 @@ def alembic_config(database_url: str) -> Config:
     return config
 
 
-def test_migrations_match_the_models(tmp_path: Path) -> None:
-    url = f"sqlite+aiosqlite:///{tmp_path / 'db.sqlite'}"
-    run_migrations(url)
+def test_migrations_match_the_models(database_url: str) -> None:
+    run_migrations(database_url)
 
     # Fails if a model was changed without writing a migration for it.
-    command.check(alembic_config(url))
+    command.check(alembic_config(database_url))
 
 
 def test_upgrade_keeps_existing_chats(tmp_path: Path) -> None:
+    # SQLite only: this is about upgrading the local devmind.db file.
     path = tmp_path / "db.sqlite"
     url = f"sqlite+aiosqlite:///{path}"
     command.upgrade(alembic_config(url), "0001")  # a database from before logins

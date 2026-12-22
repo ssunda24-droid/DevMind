@@ -11,6 +11,7 @@ from typing import Annotated, Literal, Self
 
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+from sqlalchemy.engine import make_url
 
 Environment = Literal["development", "test", "production"]
 
@@ -43,8 +44,9 @@ class Settings(BaseSettings):
     groq_reasoning_effort: Literal["low", "medium", "high"] = "low"
 
     # Where chats are saved. The default is a file next to where the API starts
-    # (services/api/devmind.db). PostgreSQL would look like
-    # postgresql+asyncpg://user:password@host/devmind
+    # (services/api/devmind.db). For PostgreSQL, paste the address your host
+    # gives (postgresql://user:password@host/db?sslmode=require): it is
+    # translated for our driver (see for_our_driver).
     database_url: str = "sqlite+aiosqlite:///./devmind.db"
 
     # Your Firebase project's id (Firebase console > Project settings). Login
@@ -68,6 +70,22 @@ class Settings(BaseSettings):
         if isinstance(value, str):
             return [origin.strip() for origin in value.split(",") if origin.strip()]
         return value
+
+    @field_validator("database_url")
+    @classmethod
+    def for_our_driver(cls, value: str) -> str:
+        """Hosts (Neon, Render, ...) give postgres:// or postgresql:// addresses
+        with libpq's options. Our driver is asyncpg: use it, spell sslmode as
+        ssl, and drop channel_binding, which asyncpg doesn't accept."""
+        if not value.startswith(("postgres://", "postgresql://")):
+            return value  # SQLite, or already postgresql+asyncpg://
+        url = make_url("postgresql://" + value.split("://", 1)[1])
+        query = dict(url.query)
+        query.pop("channel_binding", None)
+        if "sslmode" in query:
+            query["ssl"] = query.pop("sslmode")
+        url = url.set(drivername="postgresql+asyncpg", query=query)
+        return url.render_as_string(hide_password=False)
 
     @model_validator(mode="after")
     def require_key_for_groq(self) -> Self:

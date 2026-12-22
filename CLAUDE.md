@@ -8,7 +8,9 @@ Design notes: `docs/architecture.md`.
 Backend (run from `services/api`):
 - Install: `uv sync`
 - Run: `uv run uvicorn devmind_api.main:app --reload` (port 8000)
-- Test: `uv run pytest`
+- Test: `uv run pytest` (SQLite). Also on PostgreSQL, like production and CI:
+  `uv run pytest --postgres postgresql+asyncpg://user:pw@host/db` (the
+  database is emptied before every test: never point it at real data)
 - Lint/format: `uv run ruff check src tests evals` and `uv run ruff format src tests evals`
 - Agent evals (real Groq + GitHub, uses quota; not in CI):
   `uv run python -m evals.run [--only <case> ...]`. Cases with hand-checked

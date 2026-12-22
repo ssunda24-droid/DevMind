@@ -5,15 +5,21 @@ then commit (save) or roll back (undo) everything together.
 """
 
 from collections.abc import AsyncIterator
-from typing import Annotated
+from datetime import datetime
+from typing import Annotated, Any, ClassVar
 
 from fastapi import Depends, Request
+from sqlalchemy import DateTime
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import DeclarativeBase
 
 
 class Base(DeclarativeBase):
     """Parent class for every table."""
+
+    # Times are saved with their time zone (TIMESTAMPTZ in PostgreSQL). Our
+    # times are UTC-aware; PostgreSQL refuses them in columns without a zone.
+    type_annotation_map: ClassVar[dict[Any, Any]] = {datetime: DateTime(timezone=True)}
 
 
 SessionMaker = async_sessionmaker[AsyncSession]

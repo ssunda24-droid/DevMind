@@ -4,7 +4,6 @@ import asyncio
 import json
 from collections.abc import AsyncIterator, Callable
 from datetime import date, timedelta
-from pathlib import Path
 
 import pytest
 from fastapi import FastAPI
@@ -117,8 +116,8 @@ def test_failed_ai_reply_still_counts(client: TestClient) -> None:
     assert client.get("/usage").json()["used"] == 1
 
 
-def test_two_messages_at_once_cannot_both_use_the_last_one(tmp_path: Path) -> None:
-    url = f"sqlite+aiosqlite:///{tmp_path / 'race.db'}"
+def test_two_messages_at_once_cannot_both_use_the_last_one(database_url: str) -> None:
+    url = database_url
     run_migrations(url)
 
     async def race() -> list[bool]:

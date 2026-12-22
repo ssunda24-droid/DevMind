@@ -4,12 +4,15 @@ A "fixture" is a helper that prepares something a test needs. A test asks for
 one just by having a parameter with the fixture's name.
 """
 
+import asyncio
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import create_async_engine
 
 from devmind_api.core.auth import get_current_user
 from devmind_api.core.config import Settings
@@ -17,16 +20,44 @@ from devmind_api.integrations.auth.base import CurrentUser
 from devmind_api.main import create_app
 
 
+def pytest_addoption(parser: pytest.Parser) -> None:
+    parser.addoption(
+        "--postgres",
+        metavar="URL",
+        help="run the database tests on this PostgreSQL database instead of "
+        "SQLite (it is emptied before every test), e.g. "
+        "postgresql+asyncpg://postgres:postgres@localhost/devmind_test",
+    )
+
+
+async def empty_database(url: str) -> None:
+    engine = create_async_engine(url)
+    async with engine.begin() as connection:
+        await connection.execute(text("DROP SCHEMA public CASCADE"))
+        await connection.execute(text("CREATE SCHEMA public"))
+    await engine.dispose()
+
+
 @pytest.fixture
-def settings(tmp_path: Path) -> Settings:
+def database_url(request: pytest.FixtureRequest, tmp_path: Path) -> str:
+    """A brand-new, empty database for every test: a SQLite file in a temporary
+    folder, or, with --postgres, that PostgreSQL database emptied."""
+    postgres = request.config.getoption("--postgres")
+    if postgres:
+        asyncio.run(empty_database(postgres))
+        return postgres
+    return f"sqlite+aiosqlite:///{tmp_path / 'test.db'}"
+
+
+@pytest.fixture
+def settings(database_url: str) -> Settings:
     # Fixed, known settings so tests never depend on your machine's .env file.
     return Settings(
         _env_file=None,
         app_env="test",
         cors_origins=["http://localhost:3000"],
         llm_provider="fake",  # tests must never call a real AI
-        # A brand-new database file in a temporary folder for every test.
-        database_url=f"sqlite+aiosqlite:///{tmp_path / 'test.db'}",
+        database_url=database_url,
         firebase_project_id="test-project",
     )
 

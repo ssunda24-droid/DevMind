@@ -18,6 +18,17 @@ jobs:
     defaults:
       run:
         working-directory: services/api
+    # A real PostgreSQL, like production; the tests run on it as well as SQLite.
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: devmind_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v7
 
@@ -37,8 +48,13 @@ jobs:
       - name: Check formatting
         run: uv run ruff format --check src tests evals
 
-      - name: Test
+      - name: Test (SQLite)
         run: uv run pytest -v
+
+      - name: Test (PostgreSQL)
+        run: >-
+          uv run pytest -v
+          --postgres postgresql+asyncpg://postgres:postgres@localhost:5432/devmind_test
 
   frontend:
     name: Frontend (Next.js)
