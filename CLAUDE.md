@@ -13,6 +13,8 @@ Backend (run from `services/api`):
 - Agent evals (real Groq + GitHub, uses quota; not in CI):
   `uv run python -m evals.run [--only <case> ...]`. Cases with hand-checked
   facts live in `evals/cases.py`; check facts that last, never line numbers.
+  On macOS, prefix `caffeinate -i` so the Mac doesn't sleep mid-run (a full
+  run takes about 5 minutes; sleep pauses it without any error).
 - Usage report (answer costs, outcomes, repeated questions):
   `uv run python -m devmind_api.db.report [--days 7]`
 
@@ -53,7 +55,9 @@ CI (`.github/workflows/ci.yml`) runs all of the above checks on every push and P
   AI call in the loop uses one. Every answer, also failed or stopped ones,
   saves an `answer_stats` row (`db/stats.py`); the question is kept only as
   a hash.
-- The agent lives in `agents/`: `loop.py` (`run_agent`, our own loop, at most
+- The agent lives in `agents/`: `prompts.py` (every text sent to the AI:
+  system prompt and loop notes; after changing one, run the evals), `loop.py`
+  (`run_agent`, our own loop, at most
   `AGENT_MAX_STEPS` tool rounds) and `tools.py` (tools built from Pydantic
   input models). Tool errors are returned to the AI as text, not raised.
   Tests use `tests/scripted.py` (a scripted AI and a pretend GitHub); they

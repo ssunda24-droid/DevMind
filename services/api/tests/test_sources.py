@@ -52,7 +52,7 @@ def test_link_opens_the_lines_on_github() -> None:
 
 
 def test_note_for_follow_ups_lists_the_newest_ten_files() -> None:
-    from devmind_api.agents.sources import earlier_reading_note
+    from devmind_api.agents.prompts import earlier_reading_note
 
     assert earlier_reading_note([]) == ""
     note = earlier_reading_note([part(f"f{n}.py", 1, 5) for n in range(12)])

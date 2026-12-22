@@ -15,6 +15,12 @@ from dataclasses import dataclass
 
 from pydantic import ValidationError
 
+from devmind_api.agents.prompts import (
+    LAST_STEP,
+    REPEATED,
+    TRIMMED,
+    rejected_call_note,
+)
 from devmind_api.agents.sources import Source
 from devmind_api.agents.tools import Tool, ToolResult
 from devmind_api.integrations.llm.base import (
@@ -40,19 +46,6 @@ MAX_WAITS = 3  # per step: after a wait, the minute's allowance may still be sho
 # ones are replaced by a short note (the AI can call the tool again).
 KEEP_TOOL_RESULTS = 2
 SHORT_RESULT = 300  # characters; results this short (e.g. errors) are kept
-TRIMMED = (
-    "(Result shown earlier, removed to save space. Call the tool again if needed.)"
-)
-LAST_STEP = (
-    "(Note from DevMind, not the user: you can't use tools any more. Answer now "
-    "using only what you saw in tool results, and say plainly what you didn't "
-    "find. Don't guess the rest.)"
-)
-REPEATED = (
-    "\n\n(Note from DevMind: you already made this exact call earlier in this "
-    "answer. For another part of a file, use a later start_line or `find`; if "
-    "you have what you need, answer now.)"
-)
 
 
 @dataclass
@@ -143,9 +136,7 @@ async def run_agent(
             messages.append(
                 ChatMessage(
                     role="user",
-                    content=f"(Note from DevMind, not the user: your tool call "
-                    f"was rejected: {rejected}. Call the tool again with valid "
-                    "inputs, or answer without it.)",
+                    content=rejected_call_note(rejected),
                 )
             )
             continue

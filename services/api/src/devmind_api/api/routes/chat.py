@@ -31,7 +31,8 @@ from devmind_api.agents.loop import (
     TextPiece,
     run_agent,
 )
-from devmind_api.agents.sources import Source, add_source, earlier_reading_note
+from devmind_api.agents.prompts import SYSTEM_PROMPT, earlier_reading_note
+from devmind_api.agents.sources import Source, add_source
 from devmind_api.agents.tools import Tool, get_tools
 from devmind_api.core.auth import CurrentUserDep
 from devmind_api.core.config import Settings, get_settings
@@ -53,24 +54,6 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["chat"])
 
-SYSTEM_PROMPT = (
-    "You are DevMind, a friendly assistant for software developers. "
-    "Answer clearly and briefly. You may use Markdown (lists, `code`, code "
-    "blocks), but not images.\n\n"
-    "You can explore public GitHub repositories with tools. Use them when a "
-    "question is about a specific repository's code: use search_code (if you "
-    "have it) to find where a name is used or defined, or list_files to see the "
-    "layout, then read only the files you need. A long file is read in parts: "
-    "to see more, use the next start_line, or `find` with the text you want; "
-    "to collect every line with some text (e.g. all its imports), use "
-    "grep_file. "
-    "The files you read are listed under your answer automatically, so don't "
-    "add a list of them yourself. If a tool returns an error, adjust and try "
-    "again. For general programming questions, answer directly without tools.\n\n"
-    "About a repository's code, only state what you saw in tool results. If "
-    "you didn't find something, say so plainly; never fill gaps from memory or "
-    "guess what the code probably contains."
-)
 
 # How many earlier messages the AI sees. Even, so it starts with a user message.
 MAX_HISTORY = 10

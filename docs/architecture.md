@@ -99,6 +99,8 @@ count, since their meaning depends on the chat.
 ## Agent: GitHub code explorer
 
 `/chat` runs a small agent loop of our own (`agents/loop.py`, no framework).
+Everything we write to the AI (the system prompt in three sections, role,
+tools and rules, and the notes the loop adds) is in `agents/prompts.py`.
 The AI is offered tools (`agents/tools.py`) that read public GitHub
 repositories through `integrations/github.py`: `list_files(repo, path)`,
 `read_file(repo, path, start_line, find)`, `grep_file(repo, path, text)` and,

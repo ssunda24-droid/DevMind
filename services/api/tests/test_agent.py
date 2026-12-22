@@ -5,14 +5,13 @@ import asyncio
 import pytest
 
 from devmind_api.agents.loop import (
-    REPEATED,
-    TRIMMED,
     AllowanceUsedUp,
     Cite,
     Step,
     TextPiece,
     run_agent,
 )
+from devmind_api.agents.prompts import REPEATED, TRIMMED
 from devmind_api.agents.sources import Source
 from devmind_api.agents.tools import github_tools
 from devmind_api.integrations.github import GitHubClient
