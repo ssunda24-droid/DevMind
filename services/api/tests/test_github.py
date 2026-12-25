@@ -5,8 +5,9 @@ import asyncio
 import httpx2
 import pytest
 
+from devmind_api.integrations import github as github_module
 from devmind_api.integrations.github import GitHubClient, GitHubError
-from tests.scripted import fake_github
+from tests.scripted import FILES, fake_github
 
 
 def run(coroutine):
@@ -128,7 +129,85 @@ def test_search_finds_files_with_snippets() -> None:
 def test_search_with_no_matches_says_so() -> None:
     found = run(client(token="t0k").search_code("owner/repo", "zebra"))
 
-    assert found == "No files in owner/repo contain 'zebra'."
+    # Not "there's no zebra": GitHub may simply not have indexed the repo.
+    assert found.startswith(
+        "GitHub's code search found no files in owner/repo with 'zebra'."
+    )
+    assert "may still be there" in found
+    assert "find_files" in found
+
+
+def test_second_empty_search_says_to_stop_searching() -> None:
+    github = client(token="t0k")
+    run(github.search_code("owner/repo", "zebra"))
+    again = run(github.search_code("owner/repo", "giraffe"))
+    assert again.startswith("Again nothing")
+    assert "Stop searching" in again
+    # A search that finds something still works as before.
+    assert run(github.search_code("owner/repo", "line")).startswith("Found 'line'")
+
+
+def test_find_files_finds_files_at_any_depth_in_one_request() -> None:
+    requests: list[httpx2.Request] = []
+    found = run(client(transport=fake_github(requests)).find_files("owner/repo", "py"))
+
+    assert found.splitlines() == [
+        (
+            "3 files in owner/repo with 'py' in the path. "
+            "Then read_file the ones you need:"
+        ),
+        f"src/app.py ({len(FILES['src/app.py'])} bytes)",
+        f"src/broken.py ({len(FILES['src/broken.py'])} bytes)",
+        f"src/defs.py ({len(FILES['src/defs.py'])} bytes)",
+    ]
+    assert len(requests) == 1  # the whole file list at once, folders or not
+    assert requests[0].url.path == "/repos/owner/repo/git/trees/HEAD"
+    assert requests[0].url.params["recursive"] == "1"
+
+
+def test_find_files_puts_file_name_matches_first() -> None:
+    found = run(client().find_files("owner/repo", "R"))  # any case
+
+    # "r" in the file's own name first (shallower first), then files that
+    # match only through a folder name ("src"). Folders aren't listed.
+    assert [line.split(" (")[0] for line in found.splitlines()[1:]] == [
+        "README.md",
+        "src/broken.py",
+        "src/app.py",
+        "src/defs.py",
+    ]
+
+
+def test_find_files_limits_what_it_shows(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(github_module, "MAX_FOUND_FILES", 2)
+    found = run(client().find_files("owner/repo", "r")).splitlines()
+
+    assert found[0] == (
+        "4 files in owner/repo with 'r' in the path; showing the best 2. Use "
+        "a longer part of the name to narrow it. Then read_file the ones you need:"
+    )
+    assert len(found) == 3
+
+
+def test_find_files_accepts_wildcards_as_plain_text() -> None:
+    found = run(client().find_files("owner/repo", "*.PY"))
+    assert found.startswith("3 files in owner/repo with '.PY' in the path")
+
+
+@pytest.mark.parametrize(
+    ("repo", "name", "message"),
+    [
+        ("owner/repo", "zebra", "No file in owner/repo has 'zebra' in its path"),
+        ("owner/repo", " * ", "Give part of a file name"),
+        ("someone/else", "py", "Couldn't get the files of someone/else"),
+        ("not a repo", "py", "is not a repository name"),
+    ],
+)
+def test_find_files_explains_misses_and_bad_inputs(
+    repo: str, name: str, message: str
+) -> None:
+    with pytest.raises(GitHubError, match=message):
+        run(client().find_files(repo, name))
 
 
 def test_search_stays_inside_the_asked_repository() -> None:

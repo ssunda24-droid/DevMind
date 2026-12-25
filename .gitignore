@@ -34,3 +34,4 @@ build/
 
 # --- Evaluation run results (services/api/evals/results) ---
 services/api/evals/results/
+.neon

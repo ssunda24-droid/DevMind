@@ -108,7 +108,8 @@ Everything we write to the AI (the system prompt in three sections, role,
 tools and rules, and the notes the loop adds) is in `agents/prompts.py`.
 The AI is offered tools (`agents/tools.py`) that read public GitHub
 repositories through `integrations/github.py`: `list_files(repo, path)`,
-`read_file(repo, path, start_line, find)`, `grep_file(repo, path, text)` and,
+`find_files(repo, name)`, `read_file(repo, path, start_line, find)`,
+`grep_file(repo, path, text)` and,
 only when `GITHUB_TOKEN` is set
 (GitHub requires one for it), `search_code(repo, query)`. Search is kept to
 the asked repository (`repo:`/`org:`/`user:` words are removed), and GitHub
@@ -143,7 +144,16 @@ whole conversation, so the agent keeps it small:
   they are scattered (more than 5 groups): then they are only a map.
   When a match in a Python file is a `def`/`class` line, its result suggests
   `read_file` with `find` (which skips long headers) rather than paging.
-- Search results are short: 5 files with one snippet each.
+- `find_files` gets the repository's whole file list in one request
+  (`git/trees/HEAD?recursive=1`) and returns the paths containing some text,
+  any case: file-name matches first, then shallower paths, at most 30. It
+  goes straight to a deep file (e.g. `core/config.py`) instead of listing
+  folder after folder, and needs no token. It isn't cited (names, not code).
+- Search results are short: 5 files with one snippet each. GitHub's code
+  search doesn't cover every repository (new or small ones are often not
+  indexed): then every search finds nothing. So an empty result says the code
+  may still be there and suggests `find_files`; a second empty search in the
+  same answer says to stop searching that repository.
 - Before each call, long tool results older than the newest two are replaced
   by a short note (`compact` in `loop.py`); the AI can call the tool again.
 - When Groq says it is busy for 60 s or less, the loop waits and tries again,

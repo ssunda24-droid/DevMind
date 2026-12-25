@@ -52,9 +52,15 @@ def test_search_is_only_offered_with_a_token() -> None:
         client = GitHubClient(transport=fake_github())
         return [tool.name for tool in github_tools(client, can_search)]
 
-    assert names(can_search=False) == ["list_files", "read_file", "grep_file"]
+    assert names(can_search=False) == [
+        "list_files",
+        "find_files",
+        "read_file",
+        "grep_file",
+    ]
     assert names(can_search=True) == [
         "list_files",
+        "find_files",
         "read_file",
         "grep_file",
         "search_code",
@@ -81,6 +87,26 @@ def test_search_results_go_to_the_ai_but_are_not_cited() -> None:
     assert "README.md" in provider.received[1][0][-1].content
 
 
+def test_found_file_names_go_to_the_ai_but_are_not_cited() -> None:
+    tools = github_tools(GitHubClient(transport=fake_github()))  # no token needed
+    provider = ScriptedProvider(
+        [call("find_files", repo="owner/repo", name="defs")],
+        ["It's src/defs.py."],
+    )
+
+    async def collect():
+        async def allow() -> bool:
+            return True
+
+        return [e async for e in run_agent(provider, "s", QUESTION, tools, 8, allow)]
+
+    events = asyncio.run(collect())
+
+    assert events[0] == Step("🗂️ Finding files named “defs” in owner/repo")
+    assert not any(isinstance(e, Cite) for e in events)  # a list of names, not code
+    assert "src/defs.py" in provider.received[1][0][-1].content
+
+
 def test_answers_directly_when_no_tool_is_needed() -> None:
     provider = ScriptedProvider(["Hello", " there"])
 
@@ -88,6 +114,7 @@ def test_answers_directly_when_no_tool_is_needed() -> None:
     assert len(provider.received) == 1
     assert {t.name for t in provider.received[0][1]} == {
         "list_files",
+        "find_files",
         "read_file",
         "grep_file",
     }

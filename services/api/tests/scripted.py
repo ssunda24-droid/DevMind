@@ -8,7 +8,9 @@ import httpx2
 from devmind_api.integrations.llm.base import Message, ToolCall, ToolSpec
 
 
-def call(name: str, call_id: str = "c1", **arguments: object) -> ToolCall:
+def call(name: str, /, call_id: str = "c1", **arguments: object) -> ToolCall:
+    # `/`: the tool's name is positional only, so a tool input that is also
+    # called "name" (find_files has one) can be passed as name="...".
     return ToolCall(id=call_id, name=name, arguments=json.dumps(arguments))
 
 
@@ -90,6 +92,8 @@ def fake_github(requests: list[httpx2.Request] | None = None) -> httpx2.MockTran
             requests.append(request)
         if request.url.path == "/search/code":
             return search(request)
+        if request.url.path == "/repos/owner/repo/git/trees/HEAD":
+            return tree()
         prefix = "/repos/owner/repo/contents/"
         if not request.url.path.startswith(prefix):
             return httpx2.Response(404)
@@ -106,6 +110,18 @@ def fake_github(requests: list[httpx2.Request] | None = None) -> httpx2.MockTran
         )
 
     return httpx2.MockTransport(handler)
+
+
+def tree() -> httpx2.Response:
+    """The whole file list, like GitHub's git/trees/HEAD?recursive=1."""
+    items = [
+        {"path": path, "type": "tree"}
+        if isinstance(content, list)
+        else {"path": path, "type": "blob", "size": len(content)}
+        for path, content in FILES.items()
+        if path  # "" is the top folder itself
+    ]
+    return httpx2.Response(200, json={"tree": items, "truncated": False})
 
 
 def search(request: httpx2.Request) -> httpx2.Response:

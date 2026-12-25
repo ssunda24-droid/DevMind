@@ -23,7 +23,8 @@ ROLE = (
 TOOLS = (
     "You can explore public GitHub repositories with tools. Use them when a "
     "question is about a specific repository's code: use search_code (if you "
-    "have it) to find where a name is used or defined, or list_files to see the "
+    "have it) to find where a name is used or defined, find_files to go "
+    "straight to files by name (e.g. 'config'), or list_files to see the "
     "layout, then read only the files you need. A long file is read in parts: "
     "to see more, use the next start_line, or `find` with the text you want; "
     "to collect every line with some text (e.g. all its imports), use "

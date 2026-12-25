@@ -25,6 +25,16 @@ class ListFilesInput(BaseModel):
     path: str = Field(default="", description="Folder to list; empty for the top")
 
 
+class FindFilesInput(BaseModel):
+    repo: str = REPO
+    name: str = Field(
+        min_length=1,
+        max_length=100,
+        description='Part of a file name or path, e.g. "config", "routing.py" '
+        'or "api/routes"; any case',
+    )
+
+
 class SearchCodeInput(BaseModel):
     repo: str = REPO
     query: str = Field(
@@ -93,6 +103,12 @@ def github_tools(client: GitHubClient, can_search: bool = False) -> list[Tool]:
         except GitHubError as error:
             return ToolResult(f"Error: {error}")
 
+    async def find_files(args: FindFilesInput) -> ToolResult:
+        try:
+            return ToolResult(await client.find_files(args.repo, args.name))
+        except GitHubError as error:
+            return ToolResult(f"Error: {error}")
+
     async def search_code(args: SearchCodeInput) -> ToolResult:
         try:
             return ToolResult(await client.search_code(args.repo, args.query))
@@ -137,6 +153,17 @@ def github_tools(client: GitHubClient, can_search: bool = False) -> list[Tool]:
             input_model=ListFilesInput,
             run=list_files,
             label=lambda a: f"📂 Listing {a.repo}/{a.path}".rstrip("/"),
+        ),
+        Tool(
+            name="find_files",
+            description="Find files anywhere in a public GitHub repository "
+            "whose path contains some text (a file or folder name), in one "
+            "step, however deep they are. Use it to go straight to a file, "
+            "e.g. find the settings with 'config' or 'settings', instead of "
+            "listing folder after folder. Works on every repository.",
+            input_model=FindFilesInput,
+            run=find_files,
+            label=lambda a: f"🗂️ Finding files named “{a.name}” in {a.repo}",
         ),
         Tool(
             name="read_file",

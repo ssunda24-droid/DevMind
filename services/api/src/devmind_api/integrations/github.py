@@ -1,5 +1,5 @@
-"""Reads public GitHub repositories: list a folder, read a file, find lines in
-a file, search code.
+"""Reads public GitHub repositories: list a folder, find files by name, read
+a file, find lines in a file, search code.
 
 Problems come back as GitHubError with a plain explanation, which the agent
 passes to the AI so it can try something else.
@@ -16,6 +16,7 @@ import httpx2
 GITHUB_API = "https://api.github.com"
 REPO_NAME = re.compile(r"^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$")
 MAX_ENTRIES = 200  # folder entries shown
+MAX_FOUND_FILES = 30  # find_files: paths shown
 # Each read is kept small: it is sent to the AI again on later steps, and
 # Groq's free plan allows only 8,000 tokens a minute.
 LINES_PER_READ = 80  # file lines per read_file call
@@ -168,6 +169,9 @@ class GitHubClient:
     ) -> None:
         self._token = token
         self._transport = transport  # tests pass a fake GitHub here
+        # Repositories where a code search found nothing. One client serves
+        # one answer, so this is forgotten after it.
+        self._searched_in_vain: set[str] = set()
 
     async def _send(
         self, url: str, accept: str, params: dict[str, str | int] | None = None
@@ -243,7 +247,23 @@ class GitHubClient:
         found = response.json()
         items = found.get("items", [])
         if not items:
-            return f"No files in {repo} contain '{words}'."
+            # GitHub doesn't index every repository (often new or small ones):
+            # then every search finds nothing, so nothing found proves nothing.
+            if repo in self._searched_in_vain:
+                return (
+                    f"Again nothing: GitHub's code search most likely doesn't "
+                    f"cover {repo}, so more searches won't help. Stop searching "
+                    "it: find likely files by name with find_files (e.g. "
+                    "'config', 'settings', 'routes'), then grep_file or "
+                    "read_file them."
+                )
+            self._searched_in_vain.add(repo)
+            return (
+                f"GitHub's code search found no files in {repo} with "
+                f"'{words}'. It doesn't cover every repository, so the code "
+                "may still be there: find likely files by name with "
+                "find_files, then check them with grep_file."
+            )
         total = found.get("total_count", len(items))
         files = "1 file" if total == 1 else f"{total} files"
         heading = (
@@ -284,6 +304,65 @@ class GitHubClient:
             lines.append(f"... and {len(entries) - MAX_ENTRIES} more")
         where = f"{repo}/{path}" if path else repo
         return f"Contents of {where}:\n" + ("\n".join(lines) or "(empty)")
+
+    async def find_files(self, repo: str, name: str) -> str:
+        """Files anywhere in `repo` whose path contains `name` (any case).
+
+        One request gets the repository's whole file list (its "tree"), so
+        unlike search_code it works on every repository, indexed or not.
+        """
+        check_repo(repo)
+        # Wildcards aren't supported, but "*.py" still works as ".py".
+        name = name.replace("*", "").strip().strip("/")
+        if not name:
+            raise GitHubError("Give part of a file name, e.g. 'config'.")
+        response = await self._send(
+            f"{GITHUB_API}/repos/{repo}/git/trees/HEAD",
+            "application/vnd.github+json",
+            {"recursive": "1"},
+        )
+        if response.status_code in (404, 409):  # 409: an empty repository
+            raise GitHubError(
+                f"Couldn't get the files of {repo}. Check the repository name; "
+                "only public repositories can be read."
+            )
+        if response.status_code != 200:
+            raise GitHubError(f"GitHub returned an error ({response.status_code}).")
+
+        tree = response.json()
+        wanted = name.lower()
+        found = [
+            item
+            for item in tree.get("tree", [])
+            if item.get("type") == "blob" and wanted in item["path"].lower()
+        ]
+        if not found:
+            raise GitHubError(
+                f"No file in {repo} has '{name}' in its path. Try a shorter or "
+                "different part of the name (e.g. 'settings' instead of "
+                "'config'), or browse with list_files."
+            )
+        # Best first: the text in the file's own name, then shorter paths.
+        found.sort(
+            key=lambda item: (
+                wanted not in item["path"].rsplit("/", 1)[-1].lower(),
+                item["path"].count("/"),
+                item["path"].lower(),
+            )
+        )
+        files = "1 file" if len(found) == 1 else f"{len(found)} files"
+        heading = f"{files} in {repo} with '{name}' in the path"
+        if len(found) > MAX_FOUND_FILES:
+            heading += (
+                f"; showing the best {MAX_FOUND_FILES}. Use a longer part of "
+                "the name to narrow it"
+            )
+        if tree.get("truncated"):
+            heading += " (GitHub sent only part of this very large repository)"
+        lines = [f"{heading}. Then read_file the ones you need:"]
+        for item in found[:MAX_FOUND_FILES]:
+            lines.append(f"{item['path']} ({item.get('size', 0)} bytes)")
+        return "\n".join(lines)
 
     async def _lines(self, repo: str, path: str) -> tuple[str, list[str]]:
         """Download a text file: its cleaned path and its lines."""
