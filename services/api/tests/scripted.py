@@ -85,7 +85,8 @@ FILES = {
 
 def fake_github(requests: list[httpx2.Request] | None = None) -> httpx2.MockTransport:
     """Serves owner/repo with the FILES above; everything else is 404.
-    Code search finds "line" in README.md, like GitHub, only with a token."""
+    Code search finds "line" in README.md, like GitHub, only with a token;
+    owner/new is a repository code search doesn't cover (finds nothing)."""
 
     def handler(request: httpx2.Request) -> httpx2.Response:
         if requests is not None:
@@ -128,10 +129,14 @@ def search(request: httpx2.Request) -> httpx2.Response:
     if "authorization" not in request.headers:
         return httpx2.Response(401, json={"message": "Requires authentication"})
     words, _, repo = request.url.params["q"].rpartition(" repo:")
-    if repo != "owner/repo":
+    if repo not in ("owner/repo", "owner/new"):
         return httpx2.Response(422)
     items = []
-    if words == "line":
+    if repo == "owner/new":
+        pass  # a repository GitHub hasn't indexed: every search finds nothing
+    elif words == "the":  # the index check: owner/repo is indexed
+        items = [{"path": "README.md", "text_matches": []}]
+    elif words == "line":
         items = [
             {
                 "path": "README.md",

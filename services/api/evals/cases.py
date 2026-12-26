@@ -105,6 +105,21 @@ CASES = [
         all_of=["sessions.py"],
     ),
     Case(
+        name="small_repo",
+        questions=[
+            (
+                "In ssunda24-droid/DevMind, how many daily messages does a user "
+                "get by default, and where is that set?"
+            )
+        ],
+        # Our own repo. On 2026-12-25 GitHub's code search found nothing in it
+        # (not indexed), and the setting is 5 folders deep: the agent gave up.
+        # find_files fixed that. If DAILY_MESSAGE_LIMIT's default changes in
+        # core/config.py, change "30" here.
+        why="A repo GitHub's search doesn't cover, with a deep file: find_files.",
+        all_of=["30", "core/config.py"],
+    ),
+    Case(
         name="no_tools_needed",
         questions=["What does Python's built-in zip function do? One sentence."],
         why="A general question: answer without tools.",

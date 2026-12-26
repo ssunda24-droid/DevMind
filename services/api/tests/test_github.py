@@ -126,25 +126,50 @@ def test_search_finds_files_with_snippets() -> None:
     ]
 
 
-def test_search_with_no_matches_says_so() -> None:
-    found = run(client(token="t0k").search_code("owner/repo", "zebra"))
+def test_search_with_no_matches_in_an_indexed_repo_says_so() -> None:
+    requests: list[httpx2.Request] = []
+    github = client(token="t0k", transport=fake_github(requests))
 
-    # Not "there's no zebra": GitHub may simply not have indexed the repo.
+    found = run(github.search_code("owner/repo", "zebra"))
+
+    # The index check found "the", so the search covers owner/repo: a real miss.
+    assert found == "No files in owner/repo contain 'zebra'."
+    assert [r.url.params["q"] for r in requests] == [
+        "zebra repo:owner/repo",
+        "the repo:owner/repo",
+    ]
+
+
+def test_search_says_plainly_when_github_does_not_cover_a_repo() -> None:
+    requests: list[httpx2.Request] = []
+    github = client(token="t0k", transport=fake_github(requests))
+
+    found = run(github.search_code("owner/new", "zebra"))
+    assert found.startswith("GitHub's code search doesn't cover owner/new at all")
+    assert "find_files" in found
+    assert len(requests) == 2  # the search and the index check
+
+    # Later searches in that repository fail at once, without asking GitHub.
+    with pytest.raises(GitHubError, match="doesn't cover owner/new"):
+        run(github.search_code("owner/new", "giraffe"))
+    assert len(requests) == 2
+    # Other repositories are searched as usual.
+    assert run(github.search_code("owner/repo", "line")).startswith("Found 'line'")
+
+
+def test_search_says_maybe_when_the_index_check_fails() -> None:
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        if request.url.params["q"].startswith("the "):  # e.g. the search limit
+            return httpx2.Response(429)
+        return fake_github().handler(request)
+
+    github = client(token="t0k", transport=httpx2.MockTransport(handler))
+    found = run(github.search_code("owner/new", "zebra"))
+
     assert found.startswith(
-        "GitHub's code search found no files in owner/repo with 'zebra'."
+        "GitHub's code search found no files in owner/new with 'zebra'."
     )
     assert "may still be there" in found
-    assert "find_files" in found
-
-
-def test_second_empty_search_says_to_stop_searching() -> None:
-    github = client(token="t0k")
-    run(github.search_code("owner/repo", "zebra"))
-    again = run(github.search_code("owner/repo", "giraffe"))
-    assert again.startswith("Again nothing")
-    assert "Stop searching" in again
-    # A search that finds something still works as before.
-    assert run(github.search_code("owner/repo", "line")).startswith("Found 'line'")
 
 
 def test_find_files_finds_files_at_any_depth_in_one_request() -> None:

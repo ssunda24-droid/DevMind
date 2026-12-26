@@ -24,6 +24,9 @@ MAX_CHARS = 4_000
 # Search results are kept short: the AI is sent them again on every later step.
 SEARCH_RESULTS = 5  # files shown per search
 SNIPPET_CHARS = 200  # one matching snippet per file, cut to this length
+# After a search finds nothing: a word every codebase contains. If even this
+# is found nowhere, GitHub's search doesn't cover the repository.
+INDEX_CHECK_WORD = "the"
 # read_file with `find` on a Python def/class whose header (parameters and
 # docstring) is longer than this: summarize the header, show the code.
 LONG_HEADER = 20
@@ -153,6 +156,17 @@ def group_lines(numbers: list[int]) -> list[tuple[int, int]]:
     return ranges
 
 
+def not_indexed(repo: str) -> str:
+    return (
+        f"GitHub's code search doesn't cover {repo} at all (not even "
+        f"'{INDEX_CHECK_WORD}' is found in it), so search_code can't help with "
+        "this repository: don't use it for it again. Find files by name with "
+        "find_files instead, trying words from the question and common names "
+        "like 'config', 'settings', 'routes' or 'models', then grep_file or "
+        "read_file them."
+    )
+
+
 def check_repo(repo: str) -> None:
     if not REPO_NAME.match(repo):
         raise GitHubError(
@@ -169,9 +183,9 @@ class GitHubClient:
     ) -> None:
         self._token = token
         self._transport = transport  # tests pass a fake GitHub here
-        # Repositories where a code search found nothing. One client serves
+        # Repositories GitHub's code search doesn't cover. One client serves
         # one answer, so this is forgotten after it.
-        self._searched_in_vain: set[str] = set()
+        self._not_indexed: set[str] = set()
 
     async def _send(
         self, url: str, accept: str, params: dict[str, str | int] | None = None
@@ -221,18 +235,13 @@ class GitHubClient:
             raise GitHubError(f"GitHub returned an error ({response.status_code}).")
         return response
 
-    async def search_code(self, repo: str, query: str) -> str:
-        """Files in `repo` that contain the words in `query`, with snippets.
-        GitHub only allows this with a token."""
-        check_repo(repo)
-        words = " ".join(SCOPE_QUALIFIER.sub(" ", query).split())
-        if not words:
-            raise GitHubError("Give some words to search for.")
+    async def _search(self, repo: str, words: str, results: int) -> dict:
+        """GitHub's code search in one repository: its JSON answer."""
         response = await self._send(
             f"{GITHUB_API}/search/code",
             # text-match: also send the snippets of code that matched
             "application/vnd.github.text-match+json",
-            {"q": f"{words} repo:{repo}", "per_page": SEARCH_RESULTS},
+            {"q": f"{words} repo:{repo}", "per_page": results},
         )
         if response.status_code == 401:
             raise GitHubError("Code search needs a GitHub token, which isn't set.")
@@ -243,21 +252,38 @@ class GitHubClient:
             )
         if response.status_code != 200:
             raise GitHubError(f"GitHub returned an error ({response.status_code}).")
+        return response.json()
 
-        found = response.json()
+    async def _is_indexed(self, repo: str) -> bool | None:
+        """Does GitHub's code search cover `repo`? It doesn't index every
+        repository (often new or small ones), and then every search finds
+        nothing. A word every codebase has tells: found nowhere means not
+        covered. None if we couldn't tell (e.g. the search limit)."""
+        try:
+            found = await self._search(repo, INDEX_CHECK_WORD, 1)
+        except GitHubError:
+            return None
+        return found.get("total_count", 0) > 0
+
+    async def search_code(self, repo: str, query: str) -> str:
+        """Files in `repo` that contain the words in `query`, with snippets.
+        GitHub only allows this with a token."""
+        check_repo(repo)
+        words = " ".join(SCOPE_QUALIFIER.sub(" ", query).split())
+        if not words:
+            raise GitHubError("Give some words to search for.")
+        if repo in self._not_indexed:  # known: don't spend a search on it
+            raise GitHubError(not_indexed(repo))
+
+        found = await self._search(repo, words, SEARCH_RESULTS)
         items = found.get("items", [])
         if not items:
-            # GitHub doesn't index every repository (often new or small ones):
-            # then every search finds nothing, so nothing found proves nothing.
-            if repo in self._searched_in_vain:
-                return (
-                    f"Again nothing: GitHub's code search most likely doesn't "
-                    f"cover {repo}, so more searches won't help. Stop searching "
-                    "it: find likely files by name with find_files (e.g. "
-                    "'config', 'settings', 'routes'), then grep_file or "
-                    "read_file them."
-                )
-            self._searched_in_vain.add(repo)
+            covered = await self._is_indexed(repo)
+            if covered:
+                return f"No files in {repo} contain '{words}'."
+            if covered is False:
+                self._not_indexed.add(repo)
+                return not_indexed(repo)
             return (
                 f"GitHub's code search found no files in {repo} with "
                 f"'{words}'. It doesn't cover every repository, so the code "
